@@ -41,7 +41,7 @@ RUN_DIR="nexus/runs"
 TASK_TIMEOUT="${TASK_TIMEOUT:-3600}"
 PROTECTED='^(nexus/(TASKS\.md|setup\.sh|run_tasks\.sh|summarize_run\.mjs)|submission/|\.github/|opencode\.json|LICENSE)'
 
-die() { echo "run_tasks: $*" >&2; exit "${2:-1}"; }
+die() { echo "run_tasks: $1" >&2; exit "${2:-1}"; }
 say() { printf '\n== %s\n' "$*"; }
 
 [[ "$(uname -s)" == "Linux" ]] || die "run this inside WSL or Linux" 2
@@ -68,7 +68,11 @@ else
   fi
   nexus auto 2>&1 | grep -Eq 'Providers:[[:space:]]+fireworks' || nexus auto --providers fireworks >/dev/null
   nexus opencode on >/dev/null || die "could not connect OpenCode to Nexus (nexus opencode on failed)" 2
-  nexus opencode status 2>&1 | sed 's/^/   /'
+  oc_status="$(nexus opencode status 2>&1 || true)"
+  sed 's/^/   /' <<<"$oc_status"
+  grep -Eq '^Connection:[[:space:]]+on' <<<"$oc_status" || die "OpenCode is not connected to Nexus according to 'nexus opencode status'" 2
+  # A commit may only claim Nexus routing if the model really is a Nexus one.
+  [[ -z "${AGENT_MODEL:-}" || "$AGENT_MODEL" =~ ^fireworks(-ai|-azure)?/ ]] || die "AGENT_MODEL=$AGENT_MODEL is not a Nexus model; use SKIP_NEXUS_CHECK=1 for a plumbing test" 2
 fi
 [[ -n "${AGENT_MODEL:-}" ]] && MODEL_ARGS=(-m "$AGENT_MODEL")
 
@@ -133,8 +137,28 @@ for (( n = FIRST; n <= LAST; n++ )); do
   fi
   { sed 's/\x1b\[[0-9;]*m//g' "$LOG_DIR/task-$n.tests.log" | grep -E '^ *Tests +[0-9]+' | tail -1 | sed 's/^ */   unit tests: /'; } || true
 
+  git add -A
+  if [[ "$NEXUS_ROUTED" == "1" ]]; then
+    # Never commit the API key, however it got into a file.
+    key="$(nexus key export 2>/dev/null || true)"
+    if [[ -n "$key" ]] && git diff --cached | grep -qF -- "$key"; then
+      unset key
+      git reset -q
+      die "task $n: the Nexus API key appears in the changes. Nothing was committed; remove it and rotate the key (nexus login --browser --force)."
+    fi
+    unset key
+  fi
+
   node nexus/summarize_run.mjs --task "$n" --title "$title" --events "$events" --tests "$LOG_DIR/task-$n.tests.log" \
     --started "$started" --finished "$finished" --routed "$NEXUS_ROUTED" --model "${AGENT_MODEL:-nexus-auto}" >"$RUN_DIR/task-$n.json"
+  if [[ "$NEXUS_ROUTED" == "1" ]]; then
+    # If OpenCode recorded which provider answered, it has to be the Nexus one.
+    other="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(r.agent.providers.filter(p=>!/^fireworks/.test(p)).join(","))' "$RUN_DIR/task-$n.json")"
+    if [[ -n "$other" ]]; then
+      git reset -q
+      die "task $n: OpenCode recorded a provider that is not Nexus ($other). Nothing was committed."
+    fi
+  fi
 
   if [[ "$NEXUS_ROUTED" == "1" ]]; then
     how="Written by OpenCode $(opencode --version) routed through Fireworks Nexus (Nexus Auto, Fireworks-hosted open models only), unattended."

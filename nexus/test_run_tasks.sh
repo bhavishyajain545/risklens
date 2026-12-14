@@ -40,6 +40,10 @@ case "${FAKE_MODE:-good}" in
   break-tests) printf "import { expect, it } from 'vitest';\nit('broken on purpose', () => expect(1).toBe(2));\n" > "$dir/tests/fake_broken.test.ts" ;;
   protected) echo "tampered" >> "$dir/nexus/TASKS.md" ;;
   nochange) ;;
+  leak) echo "const k = 'fw_FAKEKEYFAKEKEYFAKEKEY1234';" > "$dir/src/core/leak.ts" ;;
+  wrong-provider) echo "export const x = 1;" > "$dir/src/core/x.ts"
+    echo '{"type":"step_start","timestamp":3,"sessionID":"ses_fake","part":{"type":"step-start","providerID":"someone-else","modelID":"m"}}' ;;
+  keyenv) echo "export const sawKey = ${FIREWORKS_API_KEY:+true}${FIREWORKS_API_KEY:-false};" | sed 's/truefw_.*/true;/' > "$dir/src/core/sawkey.ts" ;;
   crash) echo '{"type":"error","timestamp":3,"sessionID":"ses_fake","error":{"name":"Boom"}}'; exit 3 ;;
 esac
 echo '{"type":"tool_use","timestamp":4,"sessionID":"ses_fake","part":{"type":"tool","tool":"edit"}}'
@@ -47,8 +51,19 @@ echo '{"type":"step_finish","timestamp":5,"sessionID":"ses_fake","part":{"type":
 EOF
 cat > "$TMP/bin/nexus" <<'EOF'
 #!/usr/bin/env bash
-[[ "${1:-}" == "status" ]] && { echo "Not signed in. Run nexus login to sign in."; exit 0; }
-exit 1
+# Fake Nexus CLI: signed out unless FAKE_NEXUS=in.
+if [[ "${FAKE_NEXUS:-out}" != "in" ]]; then
+  [[ "${1:-}" == "status" ]] && { echo "Not signed in. Run nexus login to sign in."; exit 0; }
+  echo "✗ Error: No Fireworks API key found." >&2; exit 1
+fi
+case "$*" in
+  status) echo "Signed in." ;;
+  auto) echo "  Providers:      fireworks" ;;
+  "opencode on") echo "on" ;;
+  "opencode status") printf 'OpenCode\nConnection: on\nProvider: fireworks-ai\n' ;;
+  "key export"*) echo "fw_FAKEKEYFAKEKEYFAKEKEY1234" ;;
+  *) exit 1 ;;
+esac
 EOF
 chmod +x "$TMP/bin/opencode" "$TMP/bin/nexus"
 
@@ -96,6 +111,24 @@ for mode in protected nochange crash; do
   [[ "$(commits '^[0-9a-f]* Task 2: ')" == "0" ]] || fail "$mode: nothing may be committed"
   git checkout -q . && git clean -fdq -e node_modules
 done
+
+# The Nexus-routed code path, with a fake signed-in Nexus CLI.
+run env FAKE_NEXUS=in AGENT_MODEL=opencode/some-free-model bash nexus/run_tasks.sh 2 2
+expect "a non-Nexus model cannot be passed off as Nexus work" 2 "not a Nexus model"
+run env FAKE_NEXUS=in FAKE_MODE=leak bash nexus/run_tasks.sh 2 2
+expect "the API key is never committed" 1 "API key appears in the changes"
+[[ "$(commits '^[0-9a-f]* Task 2: ')" == "0" ]] || fail "leak: nothing may be committed"
+git checkout -q . && git clean -fdq -e node_modules
+run env FAKE_NEXUS=in FAKE_MODE=wrong-provider bash nexus/run_tasks.sh 2 2
+expect "a session answered by another provider is not committed" 1 "not Nexus \\(someone-else\\)"
+git checkout -q . && git clean -fdq -e node_modules
+run env FAKE_NEXUS=in FAKE_MODE=keyenv bash nexus/run_tasks.sh 5 5
+expect "task 5 runs with the key in its environment and is committed as Nexus work" 0 "committed [0-9a-f]{7}"
+grep -q "sawKey = true" src/core/sawkey.ts || fail "task 5 did not receive FIREWORKS_API_KEY"
+git log -1 --format=%B HEAD~1 | grep -q "routed through Fireworks Nexus" || fail "a Nexus-routed commit must say so"
+git log -1 --format=%B HEAD~1 | grep -q "PLUMBING TEST" && fail "a Nexus-routed commit must not be marked as a plumbing test"
+grep -q "fw_FAKEKEY" -r nexus/runs src && fail "the key leaked into committed files"
+ok "Nexus-routed commit message and key handling"
 
 echo "dirty" > stray.txt
 run env SKIP_NEXUS_CHECK=1 AGENT_MODEL=fake/model bash nexus/run_tasks.sh 2 2
