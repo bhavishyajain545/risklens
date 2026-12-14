@@ -25,13 +25,22 @@ cat > "$TMP/bin/opencode" <<'EOF'
 #!/usr/bin/env bash
 # Fake agent. Behaviour for task prompts is chosen by FAKE_MODE.
 [[ "${1:-}" == "--version" ]] && { echo "0.0.0-fake"; exit 0; }
-dir="" title="" prompt="${*: -1}"
-while (( $# )); do case "$1" in --dir) dir="$2"; shift 2 ;; --title) title="$2"; shift 2 ;; *) shift ;; esac; done
-echo '{"type":"step_start","timestamp":1,"sessionID":"ses_fake","part":{"type":"step-start"}}'
-if [[ "$prompt" != *"TASK:"* ]]; then
-  echo '{"type":"text","timestamp":2,"sessionID":"ses_fake","part":{"type":"text","text":"42"}}'
+if [[ "${1:-}" == "export" ]]; then
+  # Like `opencode export <session>`: the stored session, with the provider of every assistant message.
+  [[ "${2:-}" == "ses_fake" && "${FAKE_MODE:-}" == "noexport" ]] && exit 1
+  extra=""
+  [[ "${2:-}" == "ses_fake" && "${FAKE_MODE:-}" == "wrong-provider" ]] && extra=',{"info":{"role":"assistant","providerID":"someone-else","modelID":"m"}}'
+  printf '{"info":{"id":"%s"},"messages":[{"info":{"role":"user"}},{"info":{"role":"assistant","providerID":"%s","modelID":"auto"}}%s]}\n' "$2" "${FAKE_PROVIDER:-nexus-fireworks}" "$extra"
   exit 0
 fi
+dir="" title="" prompt="${*: -1}"
+while (( $# )); do case "$1" in --dir) dir="$2"; shift 2 ;; --title) title="$2"; shift 2 ;; *) shift ;; esac; done
+if [[ "$prompt" != *"TASK:"* ]]; then
+  echo '{"type":"step_start","timestamp":1,"sessionID":"ses_smoke","part":{"type":"step-start"}}'
+  echo '{"type":"text","timestamp":2,"sessionID":"ses_smoke","part":{"type":"text","text":"42"}}'
+  exit 0
+fi
+echo '{"type":"step_start","timestamp":1,"sessionID":"ses_fake","part":{"type":"step-start"}}'
 n="$(sed -E 's/.*task ([0-9]+):.*/\1/' <<<"$title")"
 case "${FAKE_MODE:-good}" in
   good)
@@ -41,12 +50,12 @@ case "${FAKE_MODE:-good}" in
   protected) echo "tampered" >> "$dir/nexus/TASKS.md" ;;
   nochange) ;;
   leak) echo "const k = 'fw_FAKEKEYFAKEKEYFAKEKEY1234';" > "$dir/src/core/leak.ts" ;;
-  wrong-provider) echo "export const x = 1;" > "$dir/src/core/x.ts"
-    echo '{"type":"step_start","timestamp":3,"sessionID":"ses_fake","part":{"type":"step-start","providerID":"someone-else","modelID":"m"}}' ;;
+  wrong-provider|noexport) echo "export const x = 1;" > "$dir/src/core/x.ts" ;;
   keyenv) echo "export const sawKey = ${FIREWORKS_API_KEY:+true}${FIREWORKS_API_KEY:-false};" | sed 's/truefw_.*/true;/' > "$dir/src/core/sawkey.ts" ;;
   crash) echo '{"type":"error","timestamp":3,"sessionID":"ses_fake","error":{"name":"Boom"}}'; exit 3 ;;
 esac
 echo '{"type":"tool_use","timestamp":4,"sessionID":"ses_fake","part":{"type":"tool","tool":"edit"}}'
+# As in OpenCode 1.19, the events carry no provider id; only the exported session does.
 echo '{"type":"step_finish","timestamp":5,"sessionID":"ses_fake","part":{"type":"step-finish","tokens":{"input":10,"output":5,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}}'
 EOF
 cat > "$TMP/bin/nexus" <<'EOF'
@@ -60,7 +69,7 @@ case "$*" in
   status) echo "Signed in." ;;
   auto) echo "  Providers:      fireworks" ;;
   "opencode on") echo "on" ;;
-  "opencode status") printf 'OpenCode\nConnection: on\nProvider: fireworks-ai\n' ;;
+  "opencode status") printf 'OpenCode\nConnection: on\nProvider: fireworks\nAuth: stored\nModel: nexus-fireworks/auto\n' ;;
   "key export"*) echo "fw_FAKEKEYFAKEKEYFAKEKEY1234" ;;
   *) exit 1 ;;
 esac
@@ -115,6 +124,11 @@ done
 # The Nexus-routed code path, with a fake signed-in Nexus CLI.
 run env FAKE_NEXUS=in AGENT_MODEL=opencode/some-free-model bash nexus/run_tasks.sh 2 2
 expect "a non-Nexus model cannot be passed off as Nexus work" 2 "not a Nexus model"
+run env FAKE_NEXUS=in AGENT_MODEL=fireworks-ai/auto bash nexus/run_tasks.sh 2 2
+expect "OpenCode's own Fireworks provider is not accepted as Nexus routing" 2 "not a Nexus model"
+run env FAKE_NEXUS=in FAKE_MODE=good FAKE_PROVIDER=fireworks-ai bash nexus/run_tasks.sh 2 2
+expect "a routing check answered by OpenCode's own Fireworks provider stops the run" 2 "not answered through Nexus.*fireworks-ai"
+git checkout -q . && git clean -fdq -e node_modules
 run env FAKE_NEXUS=in FAKE_MODE=leak bash nexus/run_tasks.sh 2 2
 expect "the API key is never committed" 1 "API key appears in the changes"
 [[ "$(commits '^[0-9a-f]* Task 2: ')" == "0" ]] || fail "leak: nothing may be committed"
@@ -122,13 +136,23 @@ git checkout -q . && git clean -fdq -e node_modules
 run env FAKE_NEXUS=in FAKE_MODE=wrong-provider bash nexus/run_tasks.sh 2 2
 expect "a session answered by another provider is not committed" 1 "not Nexus \\(someone-else\\)"
 git checkout -q . && git clean -fdq -e node_modules
+run env FAKE_NEXUS=in FAKE_MODE=noexport bash nexus/run_tasks.sh 2 2
+expect "a session whose provider cannot be confirmed is not committed" 1 "routing is not confirmed"
+[[ "$(commits '^[0-9a-f]* Task 2: ')" == "0" ]] || fail "noexport: nothing may be committed"
+git checkout -q . && git clean -fdq -e node_modules
+run env FAKE_NEXUS=in FAKE_MODE=good FAKE_PROVIDER=someone-else bash nexus/run_tasks.sh 2 2
+expect "a routing check answered by another provider stops the run before any task" 2 "routing check was not answered through Nexus"
+grep -q "Task 2" "$TMP/out" && fail "no task may start when the routing check fails"
 run env FAKE_NEXUS=in FAKE_MODE=keyenv bash nexus/run_tasks.sh 5 5
 expect "task 5 runs with the key in its environment and is committed as Nexus work" 0 "committed [0-9a-f]{7}"
 grep -q "sawKey = true" src/core/sawkey.ts || fail "task 5 did not receive FIREWORKS_API_KEY"
 git log -1 --format=%B HEAD~1 | grep -q "routed through Fireworks Nexus" || fail "a Nexus-routed commit must say so"
 git log -1 --format=%B HEAD~1 | grep -q "PLUMBING TEST" && fail "a Nexus-routed commit must not be marked as a plumbing test"
 grep -q "fw_FAKEKEY" -r nexus/runs src && fail "the key leaked into committed files"
+node -e 'const r=require("./nexus/runs/task-5.json"); if(r.routedThroughNexus!==true||r.agent.providers.join()!=="nexus-fireworks"||r.agent.models.join()!=="auto") process.exit(1)' || fail "the Nexus run summary must record provider nexus-fireworks and model auto"
 ok "Nexus-routed commit message and key handling"
+run env FAKE_NEXUS=in AGENT_MODEL=nexus-fireworks/auto FAKE_MODE=good bash nexus/run_tasks.sh 3 3
+expect "an explicit nexus-fireworks model is accepted and committed as Nexus work" 0 "committed [0-9a-f]{7}"
 
 echo "dirty" > stray.txt
 run env SKIP_NEXUS_CHECK=1 AGENT_MODEL=fake/model bash nexus/run_tasks.sh 2 2

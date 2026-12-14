@@ -14,11 +14,13 @@
 # person to look at. Passing tasks are committed one by one. Nothing is pushed.
 #
 # What is kept:
-#   nexus/logs/   raw agent event streams and test output (ignored by git)
+#   nexus/logs/   raw agent event streams, OpenCode's exported session per task (`opencode export`,
+#                 the record of which provider answered) and test output (all ignored by git)
 #   nexus/runs/   one small factual JSON summary per task plus an index, committed
 #
 # Environment:
 #   TASK_TIMEOUT    seconds allowed per task (default 3600)
+#   ROUTING_TIMEOUT seconds allowed for the one-line routing check before task 1 (default 600)
 #   SYNC_TO         path of another clone (e.g. the Windows working copy under /mnt/c); when set,
 #                   the result is pushed there as branch nexus-work at the end
 #   COMMIT_TRAILER  extra line appended to each commit message
@@ -40,6 +42,8 @@ LOG_DIR="nexus/logs"
 RUN_DIR="nexus/runs"
 TASK_TIMEOUT="${TASK_TIMEOUT:-3600}"
 PROTECTED='^(nexus/(TASKS\.md|setup\.sh|run_tasks\.sh|summarize_run\.mjs)|submission/|\.github/|opencode\.json|LICENSE)'
+# OpenCode provider ids that only `nexus opencode on` writes (Nexus CLI v0.12).
+NEXUS_PROVIDERS='(nexus-fireworks|fireworks-azure)'
 
 die() { echo "run_tasks: $1" >&2; exit "${2:-1}"; }
 say() { printf '\n== %s\n' "$*"; }
@@ -71,8 +75,9 @@ else
   oc_status="$(nexus opencode status 2>&1 || true)"
   sed 's/^/   /' <<<"$oc_status"
   grep -Eq '^Connection:[[:space:]]+on' <<<"$oc_status" || die "OpenCode is not connected to Nexus according to 'nexus opencode status'" 2
-  # A commit may only claim Nexus routing if the model really is a Nexus one.
-  [[ -z "${AGENT_MODEL:-}" || "$AGENT_MODEL" =~ ^fireworks(-ai|-azure)?/ ]] || die "AGENT_MODEL=$AGENT_MODEL is not a Nexus model; use SKIP_NEXUS_CHECK=1 for a plumbing test" 2
+  # A commit may only claim Nexus routing if the model really is a Nexus one. `nexus opencode on`
+  # writes its provider as `nexus-fireworks` (`fireworks-azure` with --azure); both ids are Nexus-only.
+  [[ -z "${AGENT_MODEL:-}" || "$AGENT_MODEL" =~ ^$NEXUS_PROVIDERS/ ]] || die "AGENT_MODEL=$AGENT_MODEL is not a Nexus model (expected nexus-fireworks/...); use SKIP_NEXUS_CHECK=1 for a plumbing test" 2
 fi
 [[ -n "${AGENT_MODEL:-}" ]] && MODEL_ARGS=(-m "$AGENT_MODEL")
 
@@ -81,15 +86,33 @@ run_agent() { # run_agent <title> <prompt> <events-file> <stderr-file>
   timeout -k 20 "$TASK_TIMEOUT" opencode run --auto --format json "${MODEL_ARGS[@]}" --title "$1" --dir "$ROOT" "$2" >"$3" 2>"$4"
 }
 
+# OpenCode's `run --format json` events do not say which provider answered; its stored session does.
+export_session() { # export_session <events-file> <out-file>
+  local sid
+  sid="$(grep -o '"sessionID":"[^"]*"' "$1" | head -1 | cut -d'"' -f4 || true)"
+  : >"$2"
+  [[ -n "$sid" ]] || return 1
+  timeout -k 10 120 opencode export "$sid" >"$2" 2>/dev/null || timeout -k 10 120 opencode export "$sid" >"$2" 2>/dev/null
+}
+
 say "Routing check"
-if ! TASK_TIMEOUT=180 run_agent "RiskLens routing check" "What is 17 + 25? Reply with only the number. Do not use any tools." "$LOG_DIR/smoke.events.jsonl" "$LOG_DIR/smoke.stderr.log"; then
+# Generous on purpose: a cold OpenCode start (fresh data dir, slow models.dev fetch) took over two minutes in WSL.
+if ! TASK_TIMEOUT="${ROUTING_TIMEOUT:-600}" run_agent "RiskLens routing check" "What is 17 + 25? Reply with only the number. Do not use any tools." "$LOG_DIR/smoke.events.jsonl" "$LOG_DIR/smoke.stderr.log"; then
   tail -c 600 "$LOG_DIR/smoke.events.jsonl" >&2 || true
   tail -c 600 "$LOG_DIR/smoke.stderr.log" >&2 || true
   die "the routing check failed: no model answered. See $LOG_DIR/smoke.*" 2
 fi
 grep -q '42' "$LOG_DIR/smoke.events.jsonl" || die "the routing check returned no usable answer. See $LOG_DIR/smoke.events.jsonl" 2
 [[ -z "$(git status --porcelain)" ]] || die "the routing check changed files, which it must not" 2
-echo "   a model answered."
+if [[ "$NEXUS_ROUTED" == "1" ]]; then
+  export_session "$LOG_DIR/smoke.events.jsonl" "$LOG_DIR/smoke.export.json" || die "could not read OpenCode's record of the routing check (opencode export failed)" 2
+  node nexus/summarize_run.mjs --task 0 --title "routing check" --events "$LOG_DIR/smoke.events.jsonl" --export "$LOG_DIR/smoke.export.json" --routed 1 >"$LOG_DIR/smoke.json"
+  other="$(node nexus/summarize_run.mjs --check-providers "$LOG_DIR/smoke.json" "$NEXUS_PROVIDERS")"
+  [[ -z "$other" ]] || die "the routing check was not answered through Nexus according to OpenCode's session record ($other). See $LOG_DIR/smoke.export.json" 2
+  echo "   a model answered through OpenCode provider $(node -p 'require("./'"$LOG_DIR"'/smoke.json").agent.providers.join(", ")')."
+else
+  echo "   a model answered."
+fi
 
 PREAMBLE='You are working in the RiskLens repository (TypeScript; read README.md first). Do exactly the task below and nothing else.
 Rules: keep existing behaviour and existing tests working; follow the style of the surrounding code; every new rule or feature needs tests.
@@ -124,6 +147,7 @@ for (( n = FIRST; n <= LAST; n++ )); do
     tail -c 800 "$events" >&2 || true
     die "task $n: the agent exited with status $rc (124 means it ran out of time). Nothing was committed. Raw output: $events"
   fi
+  export_session "$events" "$LOG_DIR/task-$n.export.json" || echo "   warning: opencode export failed for task $n" >&2
 
   changed="$(git status --porcelain)"
   [[ -n "$changed" ]] || die "task $n: the agent changed nothing. Raw output: $events"
@@ -150,10 +174,15 @@ for (( n = FIRST; n <= LAST; n++ )); do
   fi
 
   node nexus/summarize_run.mjs --task "$n" --title "$title" --events "$events" --tests "$LOG_DIR/task-$n.tests.log" \
+    --export "$LOG_DIR/task-$n.export.json" \
     --started "$started" --finished "$finished" --routed "$NEXUS_ROUTED" --model "${AGENT_MODEL:-nexus-auto}" >"$RUN_DIR/task-$n.json"
   if [[ "$NEXUS_ROUTED" == "1" ]]; then
-    # If OpenCode recorded which provider answered, it has to be the Nexus one.
-    other="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(r.agent.providers.filter(p=>!/^fireworks/.test(p)).join(","))' "$RUN_DIR/task-$n.json")"
+    # OpenCode's stored session must show that every answer came through the Nexus provider.
+    other="$(node nexus/summarize_run.mjs --check-providers "$RUN_DIR/task-$n.json" "$NEXUS_PROVIDERS")"
+    if [[ "$other" == "UNVERIFIED" ]]; then
+      git reset -q
+      die "task $n: OpenCode's session record could not be read (opencode export), so Nexus routing is not confirmed. Nothing was committed. See $LOG_DIR/task-$n.export.json"
+    fi
     if [[ -n "$other" ]]; then
       git reset -q
       die "task $n: OpenCode recorded a provider that is not Nexus ($other). Nothing was committed."

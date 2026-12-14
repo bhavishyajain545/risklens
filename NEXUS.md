@@ -4,14 +4,14 @@ The buildathon requires that the project is built with Fireworks Nexus and that 
 
 ## Status
 
-**As of 14 December 2026, 17:30 UTC: no model call has been routed through Nexus for this project.** Until the table below has real entries, this project does not meet the Nexus requirement and should not be judged as if it did.
+**As of 14 December 2026, 18:15 UTC: no model call has been routed through Nexus for this project.** Until the table below has real entries, this project does not meet the Nexus requirement and should not be judged as if it did.
 
 What exists so far:
 
 - The first version of RiskLens (rule engine, CLI, web UI, tests, examples) was written with Claude Code directly, not through Nexus. The README says the same.
 - The tooling for the Nexus work is installed and tested: Nexus CLI v0.12.8 and OpenCode 1.19.6, inside a sandbox in WSL, with Nexus Auto limited to Fireworks-hosted open models (`nexus auto --providers fireworks`).
 - The Nexus CLI cannot sign in yet. `nexus login` ends with `account_suspended: Your Fireworks account is suspended. Add credits [...] then run nexus login again.` The account has no active plan. The buildathon's Nexus Pro pass is a coupon sent by email to approved builders, and the application is still under review.
-- `nexus/run_tasks.sh` is ready to run the tasks below unattended once sign-in works. Its plumbing is tested with a fake agent (`nexus/test_run_tasks.sh`, 14 checks, also run in CI); the agent itself has not run.
+- `nexus/run_tasks.sh` is ready to run the tasks below unattended once sign-in works. Its plumbing is tested with a fake agent (`nexus/test_run_tasks.sh`, 19 checks, also run in CI). OpenCode 1.19.6 itself was also run unattended in the sandbox, the way the script runs it, against a local mock of the chat-completions API (no Nexus, no Fireworks, no key): it made the tool call, wrote the file, answered, exited cleanly, and `opencode export` recorded the provider. No real model has worked on this repository through Nexus yet.
 
 ## How the Nexus work is done
 
@@ -26,7 +26,7 @@ bash nexus/run_tasks.sh                  # tasks 1 to 5, one commit per passing 
 
 `nexus/setup.sh` installs both tools into one directory that is used as their `HOME`, so they cannot touch other dotfiles, and it never connects Claude Code to Nexus.
 
-`nexus/run_tasks.sh` takes each section of [nexus/TASKS.md](nexus/TASKS.md) as the prompt for one OpenCode session routed through Nexus Auto. When the agent stops, the script itself runs `npm run typecheck` and `npm test`. A task is committed only if both pass; the first failure stops the run and leaves the changes uncommitted for a person to inspect. The agent may not commit, push, fetch from the web, or edit the task list, the scripts, the workflows or the submission text (`opencode.json` and a path check enforce this). The script refuses to label a commit as Nexus work unless OpenCode is connected to Nexus and the model is a Nexus one, and it refuses to commit if the API key shows up in the changes. Each commit message says how the change was produced, and `nexus/runs/` keeps a short machine-written summary per task (tokens, tool calls and test result as recorded by OpenCode).
+`nexus/run_tasks.sh` takes each section of [nexus/TASKS.md](nexus/TASKS.md) as the prompt for one OpenCode session routed through Nexus Auto. When the agent stops, the script itself runs `npm run typecheck` and `npm test`. A task is committed only if both pass; the first failure stops the run and leaves the changes uncommitted for a person to inspect. The agent may not commit, push, fetch from the web, or edit the task list, the scripts, the workflows or the submission text (`opencode.json` and a path check enforce this). The script refuses to label a commit as Nexus work unless OpenCode is connected to Nexus, the model is a Nexus one, and OpenCode's own stored record of the session (`opencode export`) shows that every answer came through the provider that `nexus opencode on` writes (`nexus-fireworks`); the same check runs on a one-line routing question before any task starts. It refuses to commit if the API key shows up in the changes. Each commit message says how the change was produced, and `nexus/runs/` keeps a short machine-written summary per task (tokens, tool calls and test result as recorded by OpenCode).
 
 The prompts in `nexus/TASKS.md` and the scripts were written with Claude Code. The code changes for the tasks are to be written by the open-weight model that Nexus Auto selects.
 

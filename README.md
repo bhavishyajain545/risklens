@@ -121,7 +121,7 @@ Exit codes: `0` ok, `1` `--fail-on` threshold reached, `2` bad input or usage, `
 ```bash
 npm test          # 72 unit and CLI tests (vitest)
 npm run e2e       # 9 browser tests (Playwright; PW_CHANNEL=msedge uses an installed browser)
-bash nexus/test_run_tasks.sh   # Linux/WSL: 14 checks on the unattended agent runner, with a fake agent
+bash nexus/test_run_tasks.sh   # Linux/WSL: 19 checks on the unattended agent runner, with a fake agent
 ```
 
 The suite checks the planted risks in both examples, the negatives (unchanged, narrowed, reordered, already-present), the reverse direction of the Kubernetes change, hostile shapes (nulls, wrong types, BOM, CRLF, `kind: List`), secret redaction, and that a tampered review fails `verify`. `examples/terraform/make-plan.sh` regenerates the plan with Terraform and moto.
