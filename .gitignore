@@ -9,3 +9,7 @@ playwright-report
 demo/raw
 demo/audio
 *.tfplan
+demo/out
+demo/timeline.json
+demo/raw
+demo/audio
