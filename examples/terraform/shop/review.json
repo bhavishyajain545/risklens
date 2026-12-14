@@ -1,0 +1,768 @@
+{
+  "tool": "risklens",
+  "version": "0.1.0",
+  "kind": "terraform",
+  "verdict": "block",
+  "score": 100,
+  "counts": {
+    "critical": 5,
+    "high": 3,
+    "medium": 5,
+    "low": 0,
+    "info": 0
+  },
+  "actions": {
+    "create": 3,
+    "update": 4,
+    "replace": 5,
+    "delete": 1,
+    "no-op": 4,
+    "read": 0
+  },
+  "changes": [
+    {
+      "address": "aws_db_instance.orders",
+      "type": "aws_db_instance",
+      "action": "replace"
+    },
+    {
+      "address": "aws_db_subnet_group.orders",
+      "type": "aws_db_subnet_group",
+      "action": "update"
+    },
+    {
+      "address": "aws_dynamodb_table.sessions",
+      "type": "aws_dynamodb_table",
+      "action": "replace"
+    },
+    {
+      "address": "aws_iam_role.app",
+      "type": "aws_iam_role",
+      "action": "no-op"
+    },
+    {
+      "address": "aws_iam_role_policy.app",
+      "type": "aws_iam_role_policy",
+      "action": "update"
+    },
+    {
+      "address": "aws_iam_role_policy_attachment.app_admin",
+      "type": "aws_iam_role_policy_attachment",
+      "action": "create"
+    },
+    {
+      "address": "aws_instance.app[0]",
+      "type": "aws_instance",
+      "action": "replace"
+    },
+    {
+      "address": "aws_instance.app[1]",
+      "type": "aws_instance",
+      "action": "replace"
+    },
+    {
+      "address": "aws_instance.app[2]",
+      "type": "aws_instance",
+      "action": "create"
+    },
+    {
+      "address": "aws_instance.app[3]",
+      "type": "aws_instance",
+      "action": "create"
+    },
+    {
+      "address": "aws_lb.public",
+      "type": "aws_lb",
+      "action": "update"
+    },
+    {
+      "address": "aws_s3_bucket.invoices",
+      "type": "aws_s3_bucket",
+      "action": "no-op"
+    },
+    {
+      "address": "aws_s3_bucket_public_access_block.invoices",
+      "type": "aws_s3_bucket_public_access_block",
+      "action": "delete"
+    },
+    {
+      "address": "aws_security_group.app",
+      "type": "aws_security_group",
+      "action": "update"
+    },
+    {
+      "address": "aws_subnet.private_a",
+      "type": "aws_subnet",
+      "action": "replace"
+    },
+    {
+      "address": "aws_subnet.private_b",
+      "type": "aws_subnet",
+      "action": "no-op"
+    },
+    {
+      "address": "aws_vpc.main",
+      "type": "aws_vpc",
+      "action": "no-op"
+    }
+  ],
+  "findings": [
+    {
+      "ruleId": "TF-REPLACE-STATEFUL",
+      "category": "irreversible",
+      "severity": "critical",
+      "resource": "aws_db_instance.orders",
+      "title": "Stateful resource will be destroyed and recreated empty (aws_db_instance)",
+      "detail": "Terraform plans to destroy and recreate aws_db_instance.orders. The data or identity it holds is not restored by re-applying. Replacement is forced by a change to `storage_encrypted`, which the provider cannot change in place. No final snapshot will be taken.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/actions",
+          "value": [
+            "delete",
+            "create"
+          ]
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/replace_paths",
+          "value": [
+            [
+              "storage_encrypted"
+            ]
+          ],
+          "note": "attributes that force replacement"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/before/storage_encrypted",
+          "value": false,
+          "note": "before: storage_encrypted"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/after/storage_encrypted",
+          "value": true,
+          "note": "after: storage_encrypted"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/after/skip_final_snapshot",
+          "value": true,
+          "note": "no final snapshot"
+        }
+      ],
+      "remediation": "Take and verify a backup, then migrate deliberately (snapshot-restore, import, or `moved`/`lifecycle` blocks) instead of letting the plan replace it.",
+      "id": "F01",
+      "weight": 0.6
+    },
+    {
+      "ruleId": "TF-REPLACE-STATEFUL",
+      "category": "irreversible",
+      "severity": "critical",
+      "resource": "aws_dynamodb_table.sessions",
+      "title": "Stateful resource will be destroyed and recreated empty (aws_dynamodb_table)",
+      "detail": "Terraform plans to destroy and recreate aws_dynamodb_table.sessions. The data or identity it holds is not restored by re-applying. Replacement is forced by a change to `hash_key`, which the provider cannot change in place.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/2/change/actions",
+          "value": [
+            "delete",
+            "create"
+          ]
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/2/change/replace_paths",
+          "value": [
+            [
+              "hash_key"
+            ]
+          ],
+          "note": "attributes that force replacement"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/2/change/before/hash_key",
+          "value": "session_id",
+          "note": "before: hash_key"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/2/change/after/hash_key",
+          "value": "sid",
+          "note": "after: hash_key"
+        }
+      ],
+      "remediation": "Take and verify a backup, then migrate deliberately (snapshot-restore, import, or `moved`/`lifecycle` blocks) instead of letting the plan replace it.",
+      "id": "F02",
+      "weight": 0.6
+    },
+    {
+      "ruleId": "TF-IAM-ADMIN",
+      "category": "iam",
+      "severity": "critical",
+      "resource": "aws_iam_role_policy_attachment.app_admin",
+      "title": "Managed policy AdministratorAccess attached to shop-prod-app",
+      "detail": "aws_iam_role_policy_attachment.app_admin attaches arn:aws:iam::aws:policy/AdministratorAccess. Whatever can assume this identity gets that level of control over the account.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/5/change/after/policy_arn",
+          "value": "arn:aws:iam::aws:policy/AdministratorAccess"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/5/change/after/role",
+          "value": "shop-prod-app"
+        }
+      ],
+      "remediation": "Attach a policy scoped to the actions and resources this identity actually uses.",
+      "id": "F03",
+      "weight": 0.6
+    },
+    {
+      "ruleId": "TF-PUBLIC-INGRESS",
+      "category": "exposure",
+      "severity": "critical",
+      "resource": "aws_security_group.app",
+      "title": "Opens port 5432 (PostgreSQL) to the internet (0.0.0.0/0)",
+      "detail": "A new inbound rule allows tcp port 5432 (PostgreSQL) from 0.0.0.0/0. The previous version of this resource had no such rule.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/13/change/after/ingress/1/cidr_blocks/0",
+          "value": "0.0.0.0/0",
+          "note": "source 0.0.0.0/0"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/13/change/after/ingress/1/from_port",
+          "value": 5432
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/13/change/after/ingress/1/to_port",
+          "value": 5432
+        }
+      ],
+      "remediation": "Restrict the source to known ranges, a VPN or a bastion security group.",
+      "id": "F04",
+      "weight": 0.6
+    },
+    {
+      "ruleId": "TF-PUBLIC-INGRESS",
+      "category": "exposure",
+      "severity": "critical",
+      "resource": "aws_security_group.app",
+      "title": "Opens port 22 (SSH) to the internet (0.0.0.0/0)",
+      "detail": "A new inbound rule allows tcp port 22 (SSH) from 0.0.0.0/0. The previous version of this resource had no such rule.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/13/change/after/ingress/2/cidr_blocks/0",
+          "value": "0.0.0.0/0",
+          "note": "source 0.0.0.0/0"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/13/change/after/ingress/2/from_port",
+          "value": 22
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/13/change/after/ingress/2/to_port",
+          "value": 22
+        }
+      ],
+      "remediation": "Restrict the source to known ranges, a VPN or a bastion security group.",
+      "id": "F05",
+      "weight": 0.6
+    },
+    {
+      "ruleId": "TF-GUARD-REMOVED",
+      "category": "irreversible",
+      "severity": "high",
+      "resource": "aws_db_instance.orders",
+      "title": "Deletion protection switched off (deletion_protection)",
+      "detail": "deletion_protection goes from true to false. After this apply nothing stops a later plan, or a console click, from destroying aws_db_instance.orders.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/before/deletion_protection",
+          "value": true,
+          "note": "before"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/after/deletion_protection",
+          "value": false,
+          "note": "after"
+        }
+      ],
+      "remediation": "Keep protection on unless the resource is being retired in a planned, backed-up step.",
+      "id": "F06",
+      "weight": 0.3
+    },
+    {
+      "ruleId": "TF-IAM-WIDENED",
+      "category": "iam",
+      "severity": "high",
+      "resource": "aws_iam_role_policy.app",
+      "title": "IAM policy widened: allows s3:* on every resource",
+      "detail": "`policy` gains 1 permission(s) the previous document did not allow: Allow s3:* on * [Statement 0].",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/4/change/before/policy",
+          "value": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":[\"s3:GetObject\",\"s3:PutObject\"],\"Effect\":\"Allow\",\"Resource\":\"arn:aws:s3:::shop-prod-invoices/*\"},{\"Action\":[\"dynamodb:GetItem\",\"dynamodb:PutItem\"],\"Effect\":\"Allow\",\"Resource\":\"arn:aws:dynamodb:us-east-1:*:table/shop-prod-sessions\"}]}",
+          "note": "policy before"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/4/change/after/policy",
+          "value": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":\"s3:*\",\"Effect\":\"Allow\",\"Resource\":\"*\"},{\"Action\":[\"dynamodb:GetItem\",\"dynamodb:PutItem\"],\"Effect\":\"Allow\",\"Resource\":\"arn:aws:dynamodb:us-east-1:*:table/shop-prod-sessions\"}]}",
+          "note": "policy after"
+        }
+      ],
+      "remediation": "Scope actions and resources to what the workload needs; prefer explicit ARNs and conditions over wildcards.",
+      "id": "F07",
+      "weight": 0.3
+    },
+    {
+      "ruleId": "TF-PUBLIC-STORAGE",
+      "category": "exposure",
+      "severity": "high",
+      "resource": "aws_s3_bucket_public_access_block.invoices",
+      "title": "S3 public access block removed",
+      "detail": "The public access block on bucket shop-prod-invoices is deleted. Bucket policies and ACLs can then make objects public.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/12/change/actions",
+          "value": [
+            "delete"
+          ]
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/12/change/before/block_public_acls",
+          "value": true,
+          "note": "current setting"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/12/change/before/block_public_policy",
+          "value": true,
+          "note": "current setting"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/12/change/before/ignore_public_acls",
+          "value": true,
+          "note": "current setting"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/12/change/before/restrict_public_buckets",
+          "value": true,
+          "note": "current setting"
+        }
+      ],
+      "remediation": "Keep the public access block; serve public content through a CDN with origin access control instead.",
+      "id": "F08",
+      "weight": 0.3
+    },
+    {
+      "ruleId": "TF-COST",
+      "category": "cost",
+      "resource": "aws_db_instance.orders",
+      "severity": "medium",
+      "title": "Estimated run-rate change +$1,749.48/month",
+      "detail": "aws_db_instance.orders: RDS db.t3.medium + 100 GB → RDS db.r5.xlarge Multi-AZ + 100 GB (+$688.94/mo); aws_instance.app[2]: new EC2 m5.2xlarge (+$280.32/mo); aws_instance.app[3]: new EC2 m5.2xlarge (+$280.32/mo); aws_instance.app[0]: EC2 t3.medium → EC2 m5.2xlarge (+$249.95/mo); aws_instance.app[1]: EC2 t3.medium → EC2 m5.2xlarge (+$249.95/mo). Estimate only: Indicative on-demand list prices (USD, us-east-1 / us-central1, 730 h/month) from a small built-in table. Excludes data transfer, requests, IOPS, licences, reserved or spot pricing, and anything not in the table. Treat as an order-of-magnitude estimate.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/before/instance_class",
+          "value": "db.t3.medium",
+          "note": "before"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/before/multi_az",
+          "value": false,
+          "note": "before"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/before/allocated_storage",
+          "value": 100,
+          "note": "before"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/after/instance_class",
+          "value": "db.r5.xlarge",
+          "note": "after"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/after/multi_az",
+          "value": true,
+          "note": "after"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/0/change/after/allocated_storage",
+          "value": 100,
+          "note": "after"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/8/change/after/instance_type",
+          "value": "m5.2xlarge",
+          "note": "after"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/9/change/after/instance_type",
+          "value": "m5.2xlarge",
+          "note": "after"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/6/change/before/instance_type",
+          "value": "t3.medium",
+          "note": "before"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/6/change/after/instance_type",
+          "value": "m5.2xlarge",
+          "note": "after"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/7/change/before/instance_type",
+          "value": "t3.medium",
+          "note": "before"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/7/change/after/instance_type",
+          "value": "m5.2xlarge",
+          "note": "after"
+        }
+      ],
+      "remediation": "Check the size and count are intended and that the budget owner knows.",
+      "id": "F09",
+      "weight": 0.08
+    },
+    {
+      "ruleId": "TF-REPLACE",
+      "category": "availability",
+      "severity": "medium",
+      "resource": "aws_instance.app[0]",
+      "title": "Resource will be destroyed then recreated",
+      "detail": "The old resource is destroyed before its replacement exists, so anything using it is interrupted, and its ID and addresses change. Replacement is forced by a change to `subnet_id`, which the provider cannot change in place.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/6/change/actions",
+          "value": [
+            "delete",
+            "create"
+          ]
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/6/change/replace_paths",
+          "value": [
+            [
+              "subnet_id"
+            ]
+          ],
+          "note": "attributes that force replacement"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/6/change/before/subnet_id",
+          "value": "subnet-5b8da614fb57809d4",
+          "note": "before: subnet_id"
+        }
+      ],
+      "id": "F10",
+      "weight": 0.08
+    },
+    {
+      "ruleId": "TF-REPLACE",
+      "category": "availability",
+      "severity": "medium",
+      "resource": "aws_instance.app[1]",
+      "title": "Resource will be destroyed then recreated",
+      "detail": "The old resource is destroyed before its replacement exists, so anything using it is interrupted, and its ID and addresses change. Replacement is forced by a change to `subnet_id`, which the provider cannot change in place.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/7/change/actions",
+          "value": [
+            "delete",
+            "create"
+          ]
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/7/change/replace_paths",
+          "value": [
+            [
+              "subnet_id"
+            ]
+          ],
+          "note": "attributes that force replacement"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/7/change/before/subnet_id",
+          "value": "subnet-5b8da614fb57809d4",
+          "note": "before: subnet_id"
+        }
+      ],
+      "id": "F11",
+      "weight": 0.08
+    },
+    {
+      "ruleId": "TF-BLAST-RADIUS",
+      "category": "blast-radius",
+      "severity": "medium",
+      "resource": "aws_subnet.private_a",
+      "title": "Replacing this resource touches 4 dependent resource(s)",
+      "detail": "4 resource(s) reference aws_subnet.private_a directly or through another resource: aws_db_subnet_group.orders (update in this plan), aws_instance.app (replace/create in this plan), aws_lb.public (update in this plan), aws_db_instance.orders (replace in this plan). Dependents are re-pointed, updated or recreated when the new resource gets a new ID; any that Terraform cannot move in place will see downtime.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/14/change/actions",
+          "value": [
+            "delete",
+            "create"
+          ]
+        },
+        {
+          "source": "plan",
+          "pointer": "/configuration/root_module/resources/1/expressions/subnet_ids/references",
+          "value": [
+            "aws_subnet.private_a.id",
+            "aws_subnet.private_a",
+            "aws_subnet.private_b.id",
+            "aws_subnet.private_b"
+          ],
+          "note": "aws_db_subnet_group.orders references aws_subnet.private_a.id"
+        },
+        {
+          "source": "plan",
+          "pointer": "/configuration/root_module/resources/6/expressions/subnet_id/references",
+          "value": [
+            "aws_subnet.private_a.id",
+            "aws_subnet.private_a"
+          ],
+          "note": "aws_instance.app references aws_subnet.private_a.id"
+        },
+        {
+          "source": "plan",
+          "pointer": "/configuration/root_module/resources/7/expressions/subnets/references",
+          "value": [
+            "aws_subnet.private_a.id",
+            "aws_subnet.private_a",
+            "aws_subnet.private_b.id",
+            "aws_subnet.private_b"
+          ],
+          "note": "aws_lb.public references aws_subnet.private_a.id"
+        },
+        {
+          "source": "plan",
+          "pointer": "/configuration/root_module/resources/0/expressions/db_subnet_group_name/references",
+          "value": [
+            "aws_db_subnet_group.orders.name",
+            "aws_db_subnet_group.orders"
+          ],
+          "note": "aws_db_instance.orders references aws_db_subnet_group.orders.name"
+        }
+      ],
+      "remediation": "Confirm each dependent can follow the new ID without an outage, or split the change so the shared resource is migrated first.",
+      "id": "F12",
+      "weight": 0.08
+    },
+    {
+      "ruleId": "TF-REPLACE",
+      "category": "availability",
+      "severity": "medium",
+      "resource": "aws_subnet.private_a",
+      "title": "Resource will be destroyed then recreated",
+      "detail": "The old resource is destroyed before its replacement exists, so anything using it is interrupted, and its ID and addresses change. Replacement is forced by a change to `cidr_block`, which the provider cannot change in place.",
+      "evidence": [
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/14/change/actions",
+          "value": [
+            "delete",
+            "create"
+          ]
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/14/change/replace_paths",
+          "value": [
+            [
+              "cidr_block"
+            ]
+          ],
+          "note": "attributes that force replacement"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/14/change/before/cidr_block",
+          "value": "10.20.1.0/24",
+          "note": "before: cidr_block"
+        },
+        {
+          "source": "plan",
+          "pointer": "/resource_changes/14/change/after/cidr_block",
+          "value": "10.20.16.0/20",
+          "note": "after: cidr_block"
+        }
+      ],
+      "id": "F13",
+      "weight": 0.08
+    }
+  ],
+  "cost": {
+    "monthlyDelta": 1749.48,
+    "currency": "USD",
+    "items": [
+      {
+        "resource": "aws_db_instance.orders",
+        "description": "RDS db.t3.medium + 100 GB → RDS db.r5.xlarge Multi-AZ + 100 GB",
+        "beforeMonthly": 64.06,
+        "afterMonthly": 753,
+        "evidence": [
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/0/change/before/instance_class",
+            "value": "db.t3.medium",
+            "note": "before"
+          },
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/0/change/before/multi_az",
+            "value": false,
+            "note": "before"
+          },
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/0/change/before/allocated_storage",
+            "value": 100,
+            "note": "before"
+          },
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/0/change/after/instance_class",
+            "value": "db.r5.xlarge",
+            "note": "after"
+          },
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/0/change/after/multi_az",
+            "value": true,
+            "note": "after"
+          },
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/0/change/after/allocated_storage",
+            "value": 100,
+            "note": "after"
+          }
+        ]
+      },
+      {
+        "resource": "aws_instance.app[0]",
+        "description": "EC2 t3.medium → EC2 m5.2xlarge",
+        "beforeMonthly": 30.37,
+        "afterMonthly": 280.32,
+        "evidence": [
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/6/change/before/instance_type",
+            "value": "t3.medium",
+            "note": "before"
+          },
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/6/change/after/instance_type",
+            "value": "m5.2xlarge",
+            "note": "after"
+          }
+        ]
+      },
+      {
+        "resource": "aws_instance.app[1]",
+        "description": "EC2 t3.medium → EC2 m5.2xlarge",
+        "beforeMonthly": 30.37,
+        "afterMonthly": 280.32,
+        "evidence": [
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/7/change/before/instance_type",
+            "value": "t3.medium",
+            "note": "before"
+          },
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/7/change/after/instance_type",
+            "value": "m5.2xlarge",
+            "note": "after"
+          }
+        ]
+      },
+      {
+        "resource": "aws_instance.app[2]",
+        "description": "new EC2 m5.2xlarge",
+        "beforeMonthly": 0,
+        "afterMonthly": 280.32,
+        "evidence": [
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/8/change/after/instance_type",
+            "value": "m5.2xlarge",
+            "note": "after"
+          }
+        ]
+      },
+      {
+        "resource": "aws_instance.app[3]",
+        "description": "new EC2 m5.2xlarge",
+        "beforeMonthly": 0,
+        "afterMonthly": 280.32,
+        "evidence": [
+          {
+            "source": "plan",
+            "pointer": "/resource_changes/9/change/after/instance_type",
+            "value": "m5.2xlarge",
+            "note": "after"
+          }
+        ]
+      }
+    ],
+    "assumptions": "Indicative on-demand list prices (USD, us-east-1 / us-central1, 730 h/month) from a small built-in table. Excludes data transfer, requests, IOPS, licences, reserved or spot pricing, and anything not in the table. Treat as an order-of-magnitude estimate."
+  },
+  "dependents": {
+    "aws_subnet.private_a": [
+      "aws_db_subnet_group.orders",
+      "aws_instance.app",
+      "aws_lb.public",
+      "aws_db_instance.orders"
+    ]
+  },
+  "notes": [
+    "7 resource(s) changed outside Terraform since the last apply (resource_drift); the plan may revert those changes."
+  ]
+}

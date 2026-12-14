@@ -1,0 +1,27 @@
+// Captures the README screenshots: node e2e/shots.mjs (expects `npm run web:preview` on :4173)
+import { chromium } from '@playwright/test';
+const b = await chromium.launch({ channel: process.env.PW_CHANNEL || undefined });
+const p = await b.newPage({ viewport: { width: 1360, height: 1500 }, deviceScaleFactor: 1 });
+await p.goto('http://127.0.0.1:4173/');
+await p.screenshot({ path: 'docs/home.png' });
+await p.getByTestId('load-example').click();
+await p.waitForTimeout(1500);
+await p.getByTestId('result').scrollIntoViewIfNeeded();
+await p.evaluate(() => window.scrollTo(0, document.querySelector('[data-testid=result]').getBoundingClientRect().top + window.scrollY - 20));
+await p.waitForTimeout(500);
+await p.screenshot({ path: 'docs/terraform.png' });
+await p.evaluate(() => document.querySelector('[data-testid=blast-graph]').scrollIntoView({ block: 'center' }));
+await p.waitForTimeout(500);
+await p.screenshot({ path: 'docs/blast-cost.png' });
+await p.evaluate(() => window.scrollTo(0, 0));
+await p.getByTestId('tab-kubernetes').click();
+await p.getByTestId('load-example').click();
+await p.waitForTimeout(1200);
+const priv = p.locator('[data-rule="K8S-PRIVILEGED"]');
+await priv.getByRole('button').first().click();
+await priv.getByTestId('evidence').first().getByRole('button').click();
+await priv.scrollIntoViewIfNeeded();
+await p.evaluate(() => window.scrollTo(0, document.querySelector('[data-testid=result]').getBoundingClientRect().top + window.scrollY - 20));
+await p.waitForTimeout(500);
+await p.screenshot({ path: 'docs/kubernetes.png' });
+await b.close();
