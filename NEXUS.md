@@ -1,21 +1,40 @@
 # Fireworks Nexus usage log
 
-The buildathon requires that the project is built with Fireworks Nexus and that the usage can be matched to the registered account. This file is the honest record.
+The buildathon requires that the project is built with Fireworks Nexus and that the usage can be matched to the registered account. This file is the honest record of that.
 
-**Status on 14 December 2026: no work has gone through Nexus yet.** The Nexus account for the registered email could not be completed without the account owner (phone verification), so the first version was written without it. Until the table below has real entries, this project does not meet the Nexus requirement and should not be judged as if it did.
+## Status
 
-## Setup (track: Indie, model option: Nexus Auto, open weights only, coding agent: OpenCode)
+**As of 14 December 2026, 17:30 UTC: no model call has been routed through Nexus for this project.** Until the table below has real entries, this project does not meet the Nexus requirement and should not be judged as if it did.
+
+What exists so far:
+
+- The first version of RiskLens (rule engine, CLI, web UI, tests, examples) was written with Claude Code directly, not through Nexus. The README says the same.
+- The tooling for the Nexus work is installed and tested: Nexus CLI v0.12.8 and OpenCode 1.19.6, inside a sandbox in WSL, with Nexus Auto limited to Fireworks-hosted open models (`nexus auto --providers fireworks`).
+- The Nexus CLI cannot sign in yet. `nexus login` ends with `account_suspended: Your Fireworks account is suspended. Add credits [...] then run nexus login again.` The account has no active plan. The buildathon's Nexus Pro pass is a coupon sent by email to approved builders, and the application is still under review.
+- `nexus/run_tasks.sh` is ready to run the tasks below unattended once sign-in works. Its plumbing is tested with a fake agent (`nexus/test_run_tasks.sh`, 9 checks, also run in CI); the agent itself has not run.
+
+## How the Nexus work is done
+
+Track: Indie. Model option: Nexus Auto, open weights only. Coding agent: OpenCode.
 
 ```bash
-# Git Bash on Windows, Node 22+
-bash nexus/setup.sh     # installs the Nexus CLI and OpenCode, runs `nexus login`, connects OpenCode
+# inside WSL (Ubuntu) or Linux, Node 22+
+bash nexus/setup.sh                      # sandboxed install, open-models-only, sign-in, clone
+source ~/risklens-nexus/env.sh && cd ~/risklens-nexus/work/risklens
+bash nexus/run_tasks.sh                  # tasks 1 to 5, one commit per passing task
 ```
 
-## Planned work through Nexus
+`nexus/setup.sh` installs both tools into one directory that is used as their `HOME`, so they cannot touch other dotfiles, and it never connects Claude Code to Nexus.
 
-Each item is real, unfinished work on this project. Prompts are in [nexus/TASKS.md](nexus/TASKS.md). Fill in the last three columns from the session and the Nexus dashboard; leave a row empty rather than guess.
+`nexus/run_tasks.sh` takes each section of [nexus/TASKS.md](nexus/TASKS.md) as the prompt for one OpenCode session routed through Nexus Auto. When the agent stops, the script itself runs `npm run typecheck` and `npm test`. A task is committed only if both pass; the first failure stops the run and leaves the changes uncommitted for a person to inspect. The agent may not commit, push, fetch from the web, or edit the task list, the scripts, the workflows or the submission text (`opencode.json` and a path check enforce this). Each commit message says how the change was produced, and `nexus/runs/` keeps a short machine-written summary per task (tokens, tool calls and test result as recorded by OpenCode).
 
-| # | Task | Commit | Model(s) that served it | Notes |
+The prompts in `nexus/TASKS.md` and the scripts were written with Claude Code. The code changes for the tasks are to be written by the open-weight model that Nexus Auto selects.
+
+## Work through Nexus
+
+Each item is real, unfinished work on this project. A row is filled in only after its run, from `nexus/runs/` and the Nexus dashboard. Empty means not done.
+
+| # | Task | Commit | Model(s) that served it | What had to be fixed by hand |
 |---|---|---|---|---|
 | 1 | SARIF output (`--format sarif`) so findings show up in GitHub code scanning | | | |
 | 2 | New Terraform rules: public EKS endpoint, Lambda permission with principal `*`, KMS key policy, CloudTrail or GuardDuty disabled | | | |
@@ -25,5 +44,5 @@ Each item is real, unfinished work on this project. Prompts are in [nexus/TASKS.
 
 ## Evidence
 
-- Dashboard screenshot (redacted): _not yet taken_
+- Dashboard screenshot (redacted): _not yet taken; there is no usage to show_
 - Estimated savings shown by the dashboard: _not yet available_

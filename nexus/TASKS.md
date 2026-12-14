@@ -1,6 +1,8 @@
 # Tasks to run through OpenCode + Fireworks Nexus
 
-Run each from the repository root, one session per task, e.g. `opencode run "$(sed -n '/^## 1/,/^## 2/p' nexus/TASKS.md)"`, or paste the prompt into the OpenCode TUI. After each: `npm run typecheck && npm test && PW_CHANNEL=msedge npm run e2e`, read the diff, commit, and fill in the row in NEXUS.md (commit hash, the model shown by Nexus, anything notable).
+Each section below is one prompt. `nexus/run_tasks.sh` feeds them to OpenCode one at a time (routed through Nexus Auto, Fireworks-hosted open models only), runs the typecheck and the unit tests itself after each, commits a task only if they pass, and stops at the first failure. See NEXUS.md for setup and status.
+
+To run one by hand instead, paste a section into the OpenCode TUI, then run `npm run typecheck && npm test` and the browser tests before committing.
 
 ## 1. SARIF output
 

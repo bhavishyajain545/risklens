@@ -17,6 +17,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Plumbing test for the unattended agent runner (fake agent, no model calls)
+        run: bash nexus/test_run_tasks.sh
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
         env:
