@@ -1,20 +1,21 @@
-"""Build the demo video: text-to-speech narration over a real browser session on the local web UI.
+"""Build the demo video: the builder's own recorded voice over a real browser session on the local web UI.
 
     npm run web:build && npx vite preview web --port 4173 --strictPort --host 127.0.0.1   (keep running)
-    python demo/make_video.py            narrate + record + build -> demo/out/risklens-demo.mp4
+    put one recording per scene in demo/voice/ (intro.m4a, load.m4a, ...; m4a, mp3, wav, ogg or aac)
+    python demo/make_video.py            voice + record + build -> demo/out/risklens-demo.mp4
 
-Needs: pip install playwright edge-tts, ffmpeg on PATH, Microsoft Edge (or set DEMO_CHANNEL=chrome).
-The narration voice is synthetic (edge-tts). The Nexus scene is NOT included: record it yourself once
-real Nexus work exists (see NEXUS.md) and append it; do not narrate Nexus use that did not happen.
+Needs: pip install playwright, ffmpeg on PATH, Microsoft Edge (or set DEMO_CHANNEL=chrome).
+The buildathon makes AI voiceovers ineligible, so there is no text-to-speech step. The text in SCENES is the script to read.
+The Nexus scene is added only once real Nexus work exists (see NEXUS.md).
 """
-import asyncio, html, json, os, subprocess, sys, time
+import html, json, os, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-AUDIO, RAW, OUT = HERE / "audio", HERE / "raw", HERE / "out"
+VOICE, AUDIO, RAW, OUT = HERE / "voice", HERE / "audio", HERE / "raw", HERE / "out"
+VOICE_TYPES = (".m4a", ".mp3", ".wav", ".ogg", ".aac")
 SIZE = {"width": 1280, "height": 720}
-VOICE = os.environ.get("DEMO_VOICE", "en-US-AndrewNeural")
 URL = os.environ.get("DEMO_URL", "http://127.0.0.1:4173/")
 GAP = 0.7
 
@@ -130,20 +131,19 @@ SCENES = [
 ]
 
 
-def narrate():
-    import edge_tts
+def voice():
+    """Trim the silence around each recording, even out the loudness, and note the lengths."""
+    found = {sid: next((f for f in sorted(VOICE.glob(f"{sid}.*")) if f.suffix.lower() in VOICE_TYPES), None) for sid, _, _ in SCENES}
+    missing = [sid for sid, f in found.items() if f is None]
+    if missing:
+        raise SystemExit(f"no recording in {VOICE} for: {', '.join(missing)}")
     AUDIO.mkdir(exist_ok=True)
+    trim = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.1"
     durations = {}
-    for sid, _, text in SCENES:
+    for sid, src in found.items():
         path = AUDIO / f"{sid}.mp3"
-        for attempt in range(5):
-            try:
-                asyncio.run(edge_tts.Communicate(text, VOICE, rate="-3%").save(str(path)))
-                break
-            except Exception as error:  # the speech service sometimes returns nothing
-                if attempt == 4:
-                    raise
-                time.sleep(3 * (attempt + 1))
+        run(["ffmpeg", "-y", "-i", str(src), "-vn", "-af", f"{trim},areverse,{trim},areverse,loudnorm=I=-16:TP=-1.5:LRA=11",
+             "-ar", "48000", "-ac", "1", "-b:a", "160k", str(path)])
         durations[sid] = round(duration(path), 2)
         print(f"{sid:<10} {durations[sid]:>6.2f}s")
     (AUDIO / "durations.json").write_text(json.dumps(durations, indent=2))
@@ -198,8 +198,8 @@ def build():
 
 if __name__ == "__main__":
     step = sys.argv[1] if len(sys.argv) > 1 else "all"
-    if step in ("narrate", "all"):
-        narrate()
+    if step in ("voice", "all"):
+        voice()
     if step in ("record", "all"):
         record()
     if step in ("build", "all"):

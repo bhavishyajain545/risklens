@@ -1,16 +1,18 @@
 # RiskLens: submission text (Fireworks Ultra-fast Buildathon)
 
-Paste into the HackerSquad form once the intake link is published. Fields marked TODO must be filled from real Nexus use; do not submit while any remain.
+Submit from the participant dashboard by Sunday 20 December 2026, 8:59 PM PST (Monday 21 December, 10:29 IST). The form asks for one description of up to 180 characters, a public GitHub repository, a demo, how Nexus was used, and two redacted Nexus screenshots: Analytics > Usage, then Savings. Fields marked TODO must be filled from real Nexus use; do not submit while any remain.
 
 **Project name:** RiskLens
 
 **One line:** A risk-ranked review of Terraform plans and Kubernetes manifest diffs in which every finding cites the input and every citation is re-checked.
 
+**Description for the form (177 characters):** Ranks the risky changes in a Terraform plan or Kubernetes diff: data loss, IAM widening, exposure, blast radius. Every finding cites the input, and every citation is re-checked.
+
 **Track:** Indie. **Builder:** Bhavishya Jain (solo). **Coding agent:** OpenCode. **Nexus model option:** Nexus Auto, open-weight models only.
 
 **Repository:** https://github.com/bhavishyajain545/risklens
 **Live demo:** https://bhavishyajain545.github.io/risklens/
-**Demo video:** TODO (upload demo/out/risklens-demo.mp4 after adding the Nexus segment)
+**Demo video:** TODO (own-voice recording: read demo/voice-script.md, run demo/make_video.py, add the Nexus segment)
 
 ## Project overview
 
@@ -36,8 +38,8 @@ TODO. Write this from NEXUS.md after the work is done: which tasks went through 
 
 ## AI assistance disclosure
 
-The first version (rule engine, CLI, web UI, tests, examples, demo recorder) was written with the AI coding assistant Claude Code during the build window. TODO: add the Nexus-routed work. The demo narration is synthetic speech (edge-tts); check the final rules on synthetic narration before submitting and re-record with your own voice if they require it.
+The first version (rule engine, CLI, web UI, tests, examples, demo recorder) was written with the AI coding assistant Claude Code during the build window. TODO: add the Nexus-routed work. The demo video is narrated by the builder in their own voice; no AI voiceover is used (the rules make one ineligible).
 
 ## Nexus usage proof
 
-TODO: redacted Nexus dashboard screenshot from the registered account (models used, usage in the build window, estimated savings), plus a note linking the sessions to the commits listed in NEXUS.md.
+TODO: two redacted screenshots from the registered account, Analytics > Usage and Savings, plus a note linking the sessions to the commits listed in NEXUS.md.
