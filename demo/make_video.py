@@ -8,7 +8,7 @@ Needs: pip install playwright, ffmpeg on PATH, Microsoft Edge (or set DEMO_CHANN
 The buildathon makes AI voiceovers ineligible, so there is no text-to-speech step. The text in SCENES is the script to read.
 The Nexus scene is added only once real Nexus work exists (see NEXUS.md).
 """
-import html, json, os, subprocess, sys, time
+import html, json, os, struct, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -131,8 +131,19 @@ SCENES = [
 ]
 
 
+def quietest(path, window=0.4):
+    """Start of the quietest stretch of a recording: background noise with no speech, used as the noise sample."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-af", "highpass=f=90", "-f", "s16le", "-ac", "1", "-ar", "8000", "-"],
+                         capture_output=True, check=True).stdout
+    step = 400
+    samples = struct.unpack(f"<{len(raw) // 2}h", raw)
+    energy = [sum(x * x for x in samples[i:i + step]) for i in range(0, len(samples) - step, step)]
+    n = int(window * 8000 / step)
+    return min(range(len(energy) - n), key=lambda i: max(energy[i:i + n])) * step / 8000
+
+
 def voice():
-    """Trim the silence around each recording, even out the loudness, and note the lengths."""
+    """Remove steady background noise and the silence around each recording, even out the loudness, and note the lengths."""
     found = {sid: next((f for f in sorted(VOICE.glob(f"{sid}.*")) if f.suffix.lower() in VOICE_TYPES), None) for sid, _, _ in SCENES}
     missing = [sid for sid, f in found.items() if f is None]
     if missing:
@@ -142,7 +153,12 @@ def voice():
     durations = {}
     for sid, src in found.items():
         path = AUDIO / f"{sid}.mp3"
-        run(["ffmpeg", "-y", "-i", str(src), "-vn", "-af", f"{trim},areverse,{trim},areverse,loudnorm=I=-16:TP=-1.5:LRA=11",
+        at = quietest(src)
+        # play the noise sample first so the denoiser learns it, then cut that lead-in off again
+        graph = (f"[0:a]aresample=48000,highpass=f=90,asplit=2[x][y];[x]atrim={at}:{at + 0.4},asetpts=N/SR/TB,aloop=loop=3:size=19200[n];"
+                 f"[n][y]concat=n=2:v=0:a=1,asendcmd=c='0.1 afftdn sn start;1.4 afftdn sn stop',afftdn=nr=24:nf=-20:gs=8,"
+                 f"atrim=start=1.6,asetpts=N/SR/TB,{trim},areverse,{trim},areverse,loudnorm=I=-16:TP=-1.5:LRA=11[out]")
+        run(["ffmpeg", "-y", "-i", str(src), "-filter_complex", graph, "-map", "[out]",
              "-ar", "48000", "-ac", "1", "-b:a", "160k", str(path)])
         durations[sid] = round(duration(path), 2)
         print(f"{sid:<10} {durations[sid]:>6.2f}s")
