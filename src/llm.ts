@@ -11,8 +11,9 @@ export interface BriefOptions {
 const SYSTEM =
   'You help a senior engineer review an infrastructure change. You are given findings produced by a deterministic rule engine. ' +
   'Do not invent findings, resources or facts. Refer to findings only by their id. ' +
-  'Reply with JSON only: {"summary": string (max 90 words, plain prose, what matters most and why), ' +
-  '"questions": [{"finding": "<id>", "question": "<one concrete question the author must answer before merge>"}] (max 5)}.';
+  'Reply with complete, valid JSON only: {"summary": string (max 90 words, plain prose, what matters most and why), ' +
+  '"questions": [{"finding": "<id>", "question": "<one concrete question the author must answer before merge, max 25 words>"}] (max 5)}. ' +
+  'Keep the whole reply concise.';
 
 /**
  * Ask an OpenAI-compatible endpoint (default: Fireworks, model `auto` = Nexus Auto) for a short reviewer brief.
@@ -29,7 +30,7 @@ export async function addBrief(r: Review, o: BriefOptions): Promise<Review> {
   const res = await f(`${base}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${o.apiKey}` },
-    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 700, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(payload) }] }),
+    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 2048, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(payload) }] }),
     signal: AbortSignal.timeout(o.timeoutMs ?? 60_000),
   });
   if (!res.ok) throw new Error(`model endpoint returned HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);

@@ -40,7 +40,7 @@ Each item is real, unfinished work on this project. A row is filled in only afte
 | 2 | New Terraform rules: public EKS endpoint, Lambda permission with principal `*`, KMS key policy, CloudTrail or GuardDuty disabled | | | |
 | 3 | New Kubernetes rules: Ingress TLS removed, `automountServiceAccountToken` enabled, Pod Security labels loosened on a Namespace | | | |
 | 4 | Price table: GCP Cloud SQL, Azure VM and database sizes; `--prices <file>` override | | | |
-| 5 | Run `--brief` against live Nexus Auto on both examples; record the serving model and fix anything the stub did not reveal | | | |
+| 5 | Run `--brief` against live Nexus Auto on both examples; record the serving model and fix anything the stub did not reveal | | Terraform: `glm-5p3`; Kubernetes: `deepseek-v4p1-flash-1214-ultrafast` | Raised `--brief` `max_tokens` from 700 to 2048 and tightened the prompt; the model was truncating the JSON reply on the larger Kubernetes finding list. Added a truncated-reply regression test; `parseBrief` still rejects unknown finding ids. |
 
 ## Evidence
 

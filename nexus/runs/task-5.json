@@ -1,0 +1,47 @@
+{
+  "task": 5,
+  "title": "Live brief",
+  "routedThroughNexus": true,
+  "requestedModel": "nexus-auto",
+  "started": "2026-12-20T02:21:24Z",
+  "finished": "2026-12-20T02:22:32Z",
+  "agent": {
+    "sessionId": "ses_d6ebefdccffe01YOmLfTTubkm4",
+    "events": 78,
+    "errors": [],
+    "models": [
+      "auto"
+    ],
+    "providers": [
+      "nexus-fireworks"
+    ],
+    "steps": 22,
+    "tokens": {
+      "input": 47561,
+      "output": 4408,
+      "reasoning": 3710,
+      "cacheRead": 612584,
+      "cacheWrite": 0
+    },
+    "costUsd": 0,
+    "tools": {
+      "bash": 22,
+      "edit": 9
+    },
+    "firstTs": 1797733289994,
+    "lastTs": 1797733352759,
+    "export": {
+      "assistantMessages": 22,
+      "providers": [
+        "nexus-fireworks"
+      ],
+      "models": [
+        "auto"
+      ]
+    }
+  },
+  "tests": {
+    "tests": "100 passed (100)",
+    "files": "4 passed (4)"
+  }
+}

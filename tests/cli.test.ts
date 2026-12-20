@@ -148,6 +148,7 @@ describe('model brief (against a local stub of the chat-completions API)', () =>
       expect(seen[0].url).toBe('/v1/chat/completions');
       expect(seen[0].auth).toBe('Bearer test-key');
       expect(seen[0].body.model).toBe('auto');
+      expect(seen[0].body.max_tokens).toBeGreaterThanOrEqual(1500);
       const sent = JSON.stringify(seen[0].body);
       expect(sent).not.toContain('example-only-not-a-secret');
       expect(sent).not.toContain('resource_changes');
@@ -156,13 +157,24 @@ describe('model brief (against a local stub of the chat-completions API)', () =>
       expect(out.findings).toEqual(review.findings);
     });
   });
-  it('rejects prose, invented finding ids and HTTP errors', async () => {
+  it('rejects prose, invented finding ids, truncated JSON and HTTP errors', async () => {
     const ids = new Set(['F01']);
     expect(parseBrief('Sure! Here is my review.', ids)).toBeNull();
     expect(parseBrief('{"summary":"F07 is the worst."}', ids)).toBeNull();
     expect(parseBrief('{"summary":""}', ids)).toBeNull();
+    expect(parseBrief('{"summary":"F01 is the worst.","questions":[{"finding":"F01","question":"trunc', ids)).toBeNull();
     await serve(() => ({ status: 401, content: '' }), async (url) => {
       await expect(addBrief(review, { apiKey: 'k', baseUrl: url })).rejects.toThrow(/HTTP 401/);
+    });
+  });
+  it('gives the model enough output tokens to finish a brief for a large finding list', async () => {
+    await serve((body) => ({
+      content: body.max_tokens >= 1500
+        ? '{"summary":"F01 destroys the orders database.","questions":[]}'
+        : '{"summary":"F01 destroys the orders database.","questions":[{"finding":"F01","question":"trunc',
+    }), async (url) => {
+      const out = await addBrief(review, { apiKey: 'k', baseUrl: url });
+      expect(out.brief!.summary).toBe('F01 destroys the orders database.');
     });
   });
   it('end to end through the CLI', async () => {

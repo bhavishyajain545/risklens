@@ -100,7 +100,6 @@ Verdict: any critical finding blocks; any high finding asks for a careful review
 - Policies and attributes that are "known after apply" cannot be reviewed; the report says which ones.
 - Kubernetes input is plain YAML manifests. Helm and Kustomize work once rendered. Objects are matched by kind, namespace and name.
 - The example plan was produced by real Terraform against [moto](https://github.com/getmoto/moto), a local AWS mock, not a real AWS account. `resource_drift` entries in it are an artefact of the mock.
-- `--brief` (below) has been tested against a local stub of the chat-completions API only; see [NEXUS.md](NEXUS.md).
 
 ## Optional: your own prices
 
