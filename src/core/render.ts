@@ -57,14 +57,22 @@ const SARIF_LEVEL: Record<Severity, 'error' | 'warning' | 'note'> = {
   info: 'note',
 };
 
-function sarifLocation(f: Finding, artifactUri: string) {
-  const e = f.evidence.find((ev) => ev.line !== undefined);
-  if (!e) return undefined;
-  const uri = e.file ? `${artifactUri.replace(/\/+$/, '')}/${e.file}` : artifactUri;
-  return { physicalLocation: { artifactLocation: { uri }, region: { startLine: e.line } } };
+/**
+ * Where a finding points. A line number is only meaningful together with the file it was read from,
+ * so evidence from the "after" input is preferred and "before" evidence is used only when its path is known.
+ * Findings with no line (Terraform plans) still get the input file, because code scanning needs a location.
+ */
+function sarifLocation(f: Finding, afterUri: string, beforeUri?: string) {
+  const clean = (u: string) => u.replace(/\\/g, '/').replace(/\/+$/, '');
+  const lined = f.evidence.filter((ev) => ev.line !== undefined);
+  const e = lined.find((ev) => ev.source !== 'before') ?? (beforeUri ? lined.find((ev) => ev.source === 'before') : undefined);
+  const base = e?.source === 'before' ? beforeUri! : afterUri;
+  if (!base || base === '-') return undefined;
+  if (!e) return { physicalLocation: { artifactLocation: { uri: clean(base) } } };
+  return { physicalLocation: { artifactLocation: { uri: e.file ? `${clean(base)}/${e.file}` : clean(base) }, region: { startLine: e.line } } };
 }
 
-export function renderSarif(r: Review, artifactUri: string): string {
+export function renderSarif(r: Review, artifactUri: string, beforeUri?: string): string {
   const rules: { id: string; name: string; shortDescription: { text: string } }[] = [];
   const ruleIndex = new Map<string, number>();
   for (const f of r.findings) {
@@ -74,7 +82,7 @@ export function renderSarif(r: Review, artifactUri: string): string {
     }
   }
   const results = r.findings.map((f) => {
-    const loc = r.kind === 'kubernetes' ? sarifLocation(f, artifactUri) : undefined;
+    const loc = sarifLocation(f, artifactUri, beforeUri);
     return {
       ruleId: f.ruleId,
       ruleIndex: ruleIndex.get(f.ruleId)!,
@@ -134,7 +142,8 @@ export function renderText(r: Review, color = false): string {
   }
   if (r.brief) {
     out.push(paint(C.bold, `Reviewer brief (written by ${r.brief.model}; findings above are rule-based)`), ...wrap(r.brief.summary, '    '));
-    for (const q of r.brief.questions) out.push(...wrap(`${q.finding}: ${q.question}`, '    - '));
+    // Only the first line of a wrapped question gets the bullet.
+    for (const q of r.brief.questions) out.push(...wrap(`${q.finding}: ${q.question}`, '      ').map((l, i) => (i === 0 ? '    - ' + l.slice(6) : l)));
     out.push('');
   }
   for (const n of r.notes) out.push(paint(C.gray, `note: ${n}`));

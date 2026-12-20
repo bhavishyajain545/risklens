@@ -57,11 +57,13 @@ describe('cli', () => {
     expect(doc.version).toBe('2.1.0');
     expect(doc.runs[0].tool.driver.name).toBe('risklens');
     expect(doc.runs[0].results.length).toBeGreaterThan(0);
-    expect(doc.runs[0].results.every((res: any) => res.locations[0].physicalLocation.artifactLocation.uri === 'examples/k8s/after.yaml')).toBe(true);
+    const uris: string[] = doc.runs[0].results.map((res: any) => res.locations[0].physicalLocation.artifactLocation.uri);
+    expect(new Set(uris)).toEqual(new Set(['examples/k8s/before.yaml', 'examples/k8s/after.yaml'])); // removed objects are located in the before file
     const p = run(['plan', PLAN, '--format', 'sarif']);
     expect(p.status).toBe(0);
     const pd = JSON.parse(p.stdout);
     expect(pd.runs[0].results).toHaveLength(reviewPlanText(readFileSync(PLAN, 'utf8')).findings.length);
+    expect(pd.runs[0].results.every((res: any) => res.locations[0].physicalLocation.artifactLocation.uri === PLAN.replace(/\\/g, '/'))).toBe(true);
   });
   it('directories: cites the file and the line inside that file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'risklens-'));
@@ -189,5 +191,20 @@ describe('model brief (against a local stub of the chat-completions API)', () =>
       expect(out).toMatch(/Reviewer brief \(written by accounts\/fireworks\/models\/stub/);
       expect(out).toMatch(/Do not merge until F01 has a backup/);
     });
+  });
+});
+
+describe('text rendering of a brief', () => {
+  it('wraps a long question under one bullet', async () => {
+    const { renderText } = await import('../src/core/index');
+    const base = reviewPlanText(readFileSync(PLAN, 'utf8'));
+    const question = 'How will the orders database data be preserved during the replacement, given that no final snapshot is taken and deletion protection is switched off in the same change?';
+    const text = renderText({ ...base, brief: { model: 'stub', summary: 'Short.', questions: [{ finding: 'F01', question }] } });
+    const lines = text.split('\n');
+    const first = lines.findIndex((l) => l.startsWith('    - F01: '));
+    expect(first).toBeGreaterThan(-1);
+    expect(lines[first + 1]).toMatch(/^ {6}\S/); // continuation is indented under the text, with no second bullet
+    expect(lines.filter((l) => l.trimStart().startsWith('- ')).length).toBe(1);
+    expect((lines[first] + ' ' + lines[first + 1].trim()).replace('    - F01: ', '')).toBe(question);
   });
 });

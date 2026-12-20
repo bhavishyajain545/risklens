@@ -164,7 +164,7 @@ async function main(argv: string[]): Promise<number> {
   const color = !opt['no-color'] && !opt.out && process.stdout.isTTY === true && !process.env.NO_COLOR;
   const artifactUri = cmd === 'k8s' ? pos[1] : pos[0];
   const text = format === 'json' ? JSON.stringify(r, null, 2)
-    : format === 'sarif' ? renderSarif(r, artifactUri)
+    : format === 'sarif' ? renderSarif(r, artifactUri, cmd === 'k8s' ? pos[0] : undefined)
       : format === 'text' ? renderText(r, color) : renderMarkdown(r);
   if (opt.out) writeFileSync(String(opt.out), text + '\n');
   else console.log(text);

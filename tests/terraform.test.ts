@@ -259,6 +259,20 @@ describe('KMS key policy', () => {
     expect(rules(plan([{ type: 'aws_kms_key', actions: ['update'], before: { policy: wide }, after: { policy: wide } }]))).toEqual([]);
     expect(rules(plan([{ type: 'aws_kms_key', actions: ['update'], before: { policy: wide }, after: { policy: narrow } }]))).toEqual([]);
   });
+  it('treats the default key policy (kms:* for the account root) on a new key as the baseline', () => {
+    const root = { Sid: 'Enable IAM User Permissions', Effect: 'Allow', Action: 'kms:*', Resource: '*', Principal: { AWS: 'arn:aws:iam::111122223333:root' } };
+    const anyone = { Effect: 'Allow', Action: 'kms:Decrypt', Resource: '*', Principal: '*' };
+    expect(rules(plan([{ type: 'aws_kms_key', actions: ['create'], after: { policy: policy(root) } }]))).toEqual([]);
+    // Anything beyond the default is still reported, and the default statement is not listed with it.
+    const p = plan([{ type: 'aws_kms_key', actions: ['create'], after: { policy: policy(root, anyone) } }]);
+    const r = reviewTerraformPlan(p);
+    expect(rules(p)).toEqual(['TF-KMS-WIDENED:critical']);
+    expect(r.findings[0].detail).toMatch(/1 grant\(s\)/);
+    expect(r.findings[0].detail).not.toMatch(/kms:\*/);
+    // On an existing key, handing kms:* to an account root that did not have it is a real widening.
+    const narrow = policy({ Effect: 'Allow', Action: 'kms:Decrypt', Resource: '*', Principal: { AWS: 'arn:aws:iam::111122223333:role/app' } });
+    expect(rules(plan([{ type: 'aws_kms_key', actions: ['update'], before: { policy: narrow }, after: { policy: policy(root) } }]))).toEqual(['TF-KMS-WIDENED:high']);
+  });
 });
 
 describe('logging and threat detection switched off', () => {

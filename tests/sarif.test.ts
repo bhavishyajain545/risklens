@@ -9,8 +9,8 @@ const after = readFileSync('examples/k8s/after.yaml', 'utf8');
 
 const LEVEL: Record<Severity, string> = { critical: 'error', high: 'error', medium: 'warning', low: 'note', info: 'note' };
 
-function sarif(r: Review, artifactUri = 'input.yaml'): any {
-  return JSON.parse(renderSarif(r, artifactUri));
+function sarif(r: Review, artifactUri = 'input.yaml', beforeUri?: string): any {
+  return JSON.parse(renderSarif(r, artifactUri, beforeUri));
 }
 
 /** Structural checks shared by both examples. */
@@ -34,11 +34,12 @@ function checkStructure(r: Review, doc: any): void {
 }
 
 describe('renderSarif', () => {
-  it('terraform example: structure and severity mapping, no physical locations', () => {
+  it('terraform example: structure and severity mapping, each result located in the plan file', () => {
     const r = reviewPlanText(plan);
     const doc = sarif(r, 'plan.json');
     checkStructure(r, doc);
-    expect(doc.runs[0].results.every((res: any) => res.locations === undefined)).toBe(true);
+    expect(doc.runs[0].results.every((res: any) => res.locations.length === 1 && res.locations[0].physicalLocation.artifactLocation.uri === 'plan.json' && res.locations[0].physicalLocation.region === undefined)).toBe(true);
+    expect(sarif(r, '-').runs[0].results.every((res: any) => res.locations === undefined)).toBe(true); // stdin has no file to point at
     const levels: string[] = doc.runs[0].results.map((res: any) => res.level);
     expect(levels.filter((l) => l === 'error')).toHaveLength(8); // 5 critical + 3 high
     expect(levels.filter((l) => l === 'warning')).toHaveLength(5); // 5 medium
@@ -47,15 +48,25 @@ describe('renderSarif', () => {
 
   it('kubernetes example: structure, severity mapping and physical locations with file and line', () => {
     const r = reviewKubernetes(before, after);
-    const doc = sarif(r, 'examples/k8s/after.yaml');
+    const doc = sarif(r, 'examples/k8s/after.yaml', 'examples/k8s/before.yaml');
     checkStructure(r, doc);
+    let fromBefore = 0;
     doc.runs[0].results.forEach((res: any, i: number) => {
-      const e = r.findings[i].evidence.find((ev) => ev.line !== undefined)!;
+      const lined = r.findings[i].evidence.filter((ev) => ev.line !== undefined);
+      const e = lined.find((ev) => ev.source !== 'before') ?? lined[0];
       const loc = res.locations[0].physicalLocation;
-      expect(loc.artifactLocation.uri).toBe('examples/k8s/after.yaml');
+      // The line is always reported with the file it was read from.
+      expect(loc.artifactLocation.uri).toBe(e.source === 'before' ? 'examples/k8s/before.yaml' : 'examples/k8s/after.yaml');
       expect(loc.region.startLine).toBe(e.line);
-      const text = (e.source === 'before' ? before : after).split('\n')[e.line! - 1];
-      expect(text.length).toBeGreaterThan(0);
+      if (e.source === 'before') fromBefore++;
+    });
+    expect(fromBefore).toBeGreaterThan(0); // removed objects exist only in before.yaml
+    // Without the "before" path, a finding whose only lines are in before.yaml gets the file but no line.
+    const noBefore = sarif(r, 'examples/k8s/after.yaml');
+    noBefore.runs[0].results.forEach((res: any, i: number) => {
+      const hasAfterLine = r.findings[i].evidence.some((ev) => ev.line !== undefined && ev.source !== 'before');
+      expect(res.locations[0].physicalLocation.artifactLocation.uri).toBe('examples/k8s/after.yaml');
+      expect(res.locations[0].physicalLocation.region === undefined).toBe(!hasAfterLine);
     });
     // The privileged-container result points at `privileged: true` in after.yaml.
     const priv = r.findings.find((f) => f.ruleId === 'K8S-PRIVILEGED')!;

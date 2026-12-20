@@ -130,12 +130,18 @@ FIREWORKS_API_KEY=... risklens plan plan.json --brief
 
 [examples/github-action.yml](examples/github-action.yml) plans, reviews, comments the Markdown report on the pull request, and fails the job on critical findings.
 
+`--format sarif` writes SARIF 2.1.0 for GitHub code scanning: one result per finding, located at the cited file and line for Kubernetes manifests (in the before file when the cited object was removed) and at the plan file for Terraform.
+
+```bash
+risklens k8s before.yaml k8s/app.yaml --format sarif --out risklens.sarif
+```
+
 Exit codes: `0` ok, `1` `--fail-on` threshold reached, `2` bad input or usage, `3` a citation failed verification.
 
 ## Tests
 
 ```bash
-npm test          # 93 unit and CLI tests (vitest)
+npm test          # 102 unit and CLI tests (vitest)
 npm run e2e       # 9 browser tests (Playwright; PW_CHANNEL=msedge uses an installed browser)
 bash nexus/test_run_tasks.sh   # Linux/WSL: 19 checks on the unattended agent runner, with a fake agent
 ```
@@ -148,7 +154,7 @@ Honest account, because the buildathon rules ask for one:
 
 - Everything in this repository was written during the event window, starting 14 December 2026. There is no prior code.
 - The first version (rule engine, CLI, web UI, tests, examples) was written with an AI coding assistant, Claude Code, working directly. That part did **not** go through Fireworks Nexus.
-- [NEXUS.md](NEXUS.md) records the work done through Fireworks Nexus and its status. Read it before judging the Nexus criterion.
+- On 20 December 2026 five features (SARIF output, four Terraform rule groups, three Kubernetes rule groups, the Cloud SQL and Azure price tables with `--prices`, and the live `--brief` check) were written by OpenCode routed through Fireworks Nexus Auto, restricted to Fireworks-hosted open models. Each is its own commit (`git log --grep "^Task "`). Two defects found in review of that work were then fixed by hand. [NEXUS.md](NEXUS.md) has the record: prompts, run summaries, models, and what was corrected.
 - Third-party code: the npm packages in `package.json` (yaml, React, Vite, Tailwind CSS, Motion, Lucide, Vitest, Playwright, tsup). Example infrastructure is fictional.
 
 ## Licence

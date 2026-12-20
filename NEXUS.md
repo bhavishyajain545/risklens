@@ -4,14 +4,15 @@ The buildathon requires that the project is built with Fireworks Nexus and that 
 
 ## Status
 
-**As of 14 December 2026, 18:15 UTC: no model call has been routed through Nexus for this project.** Until the table below has real entries, this project does not meet the Nexus requirement and should not be judged as if it did.
+**Done on 20 December 2026.** Five tasks were run through OpenCode routed by Fireworks Nexus (Nexus Auto, Fireworks-hosted open models only) from Nexus account `jainbhavishya-y54oel`. All five passed the typecheck and the unit tests that the runner executes after the agent stops, and each is one commit. The whole run took about eight minutes (02:15 to 02:23 UTC).
 
-What exists so far:
+What is and is not Nexus work:
 
-- The first version of RiskLens (rule engine, CLI, web UI, tests, examples) was written with Claude Code directly, not through Nexus. The README says the same.
-- The tooling for the Nexus work is installed and tested: Nexus CLI v0.12.8 and OpenCode 1.19.6, inside a sandbox in WSL, with Nexus Auto limited to Fireworks-hosted open models (`nexus auto --providers fireworks`).
-- The Nexus CLI cannot sign in yet. `nexus login` ends with `account_suspended: Your Fireworks account is suspended. Add credits [...] then run nexus login again.` The account has no active plan. The buildathon's Nexus Pro pass is a coupon sent by email to approved builders, and the application is still under review.
-- `nexus/run_tasks.sh` is ready to run the tasks below unattended once sign-in works. Its plumbing is tested with a fake agent (`nexus/test_run_tasks.sh`, 19 checks, also run in CI). OpenCode 1.19.6 itself was also run unattended in the sandbox, the way the script runs it, against a local mock of the chat-completions API (no Nexus, no Fireworks, no key): it made the tool call, wrote the file, answered, exited cleanly, and `opencode export` recorded the provider. No real model has worked on this repository through Nexus yet.
+- The first version of RiskLens (rule engine, CLI, web UI, tests, examples) was written with Claude Code directly, not through Nexus. So were the prompts in `nexus/TASKS.md`, the runner scripts and this file.
+- The code for the five tasks below was written by the open-weight models that Nexus Auto selected, unattended. The Nexus dashboard for the account shows two models for the run: `deepseek-v4p1-flash-1214` and `glm-5p3`, 3.95 million tokens in total (most of them cached context re-read between steps).
+- Afterwards the diff was read by a person with Claude Code and two defects in the agent's work were fixed by hand. They are listed in the last column of the table and are a separate commit, so the agent's commits stay exactly as it wrote them.
+
+An earlier blocker, for the record: until 20 December the Nexus CLI could not sign in because the buildathon pass was tied to the registration email while the first Nexus account was under another email. The work was done from a Nexus account on the registration email.
 
 ## How the Nexus work is done
 
@@ -32,17 +33,20 @@ The prompts in `nexus/TASKS.md` and the scripts were written with Claude Code. T
 
 ## Work through Nexus
 
-Each item is real, unfinished work on this project. A row is filled in only after its run, from `nexus/runs/` and the Nexus dashboard. Empty means not done.
+Run summaries (steps, tokens, tool calls, test result, as recorded by OpenCode) are in [nexus/runs/](nexus/runs/README.md). OpenCode only sees the model id `auto`, so it cannot say which model answered a given task; the models named here come from the Nexus dashboard for the whole run, except task 5, where the API reply itself names the serving model.
 
-| # | Task | Commit | Model(s) that served it | What had to be fixed by hand |
+| # | Task | Commit | Model(s) | What had to be fixed by hand |
 |---|---|---|---|---|
-| 1 | SARIF output (`--format sarif`) so findings show up in GitHub code scanning | | | |
-| 2 | New Terraform rules: public EKS endpoint, Lambda permission with principal `*`, KMS key policy, CloudTrail or GuardDuty disabled | | | |
-| 3 | New Kubernetes rules: Ingress TLS removed, `automountServiceAccountToken` enabled, Pod Security labels loosened on a Namespace | | | |
-| 4 | Price table: GCP Cloud SQL, Azure VM and database sizes; `--prices <file>` override | | | |
-| 5 | Run `--brief` against live Nexus Auto on both examples; record the serving model and fix anything the stub did not reveal | | Terraform: `glm-5p3`; Kubernetes: `deepseek-v4p1-flash-1214-ultrafast` | Raised `--brief` `max_tokens` from 700 to 2048 and tightened the prompt; the model was truncating the JSON reply on the larger Kubernetes finding list. Added a truncated-reply regression test; `parseBrief` still rejects unknown finding ids. |
+| 1 | SARIF output (`--format sarif`) so findings show up in GitHub code scanning | `2018658` | Nexus Auto (`deepseek-v4p1-flash-1214`, `glm-5p3`) | Yes. The agent put the line number of "before" evidence next to the "after" file name, so a removed NetworkPolicy pointed at an unrelated line; its own test accepted that. Fixed: a line is only reported with the file it was read from, and Terraform results now carry the plan file as their location (code scanning needs one). |
+| 2 | New Terraform rules: public EKS endpoint, Lambda permission with principal `*`, KMS key policy, CloudTrail or GuardDuty disabled | `1ebfef4` | same | Yes. The KMS rule reported every new key that has AWS's default key policy (`kms:*` for the account root) as a high-severity widening. Fixed: that statement is the baseline for a created key; anything beyond it is still reported. |
+| 3 | New Kubernetes rules: Ingress TLS removed, `automountServiceAccountToken` enabled, Pod Security labels loosened on a Namespace | `d8ea8c9` | same | Nothing. |
+| 4 | Price table: GCP Cloud SQL tiers, Azure Linux and Windows VM sizes; `--prices <file>` override | `53de478` | same | Nothing changed. The prices are the model's indicative figures and were not checked against the providers' price lists; the output and README label them as indicative. |
+| 5 | Run `--brief` against live Nexus Auto on both examples; record the serving model and fix anything the stub did not reveal | `6fa2b71` | Terraform brief served by `glm-5p3`, Kubernetes brief by `deepseek-v4p1-flash-1214-ultrafast` | Nothing by hand. The agent found that the model's JSON reply was cut off on the longer Kubernetes finding list, raised `max_tokens` from 700 to 2048, tightened the prompt and added a regression test for a truncated reply. `parseBrief` still rejects unknown finding ids. Re-run by hand afterwards on both examples: both briefs came back valid. |
+
+Probed after the run with a hand-made plan (ten resources, including cases that must stay quiet): the new rules fired where they should, stayed silent on a service-scoped Lambda permission and an unchanged key policy, left an unknown Azure size unpriced and counted it, and all 18 citations verified.
 
 ## Evidence
 
-- Dashboard screenshot (redacted): _not yet taken; there is no usage to show_
-- Estimated savings shown by the dashboard: _not yet available_
+- Nexus dashboard, Analytics > Usage, 20 December 2026: 3.95M tokens, models `deepseek-v4p1-flash-1214` and `glm-5p3`. The screenshot goes in the private submission form, as the rules ask.
+- Savings: the dashboard had not yet computed a figure when this was written, shortly after the run.
+- In this repository: the five `Task N:` commits, each naming the runner and the prompt section, and `nexus/runs/task-N.json`.

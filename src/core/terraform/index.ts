@@ -1,7 +1,7 @@
 import type { Action, CostItem, Evidence, ResourceChange, Review, Severity } from '../types';
 import { FindingSink, asArray, finalize, fmtUsd, isObj, ptr, resolvePointer, round2 } from '../util';
 import { buildEdges, configAddress, dependentsOf } from './graph';
-import { looksLikePolicy, policyWidening } from './iam';
+import { classify, looksLikePolicy, policyWidening } from './iam';
 import { BUILTIN_PRICE_TABLES, COST_ASSUMPTIONS, PRICED_TYPES, price, type PriceTables } from './cost';
 
 /** Resource types whose destruction loses data or identity that a re-apply cannot bring back. */
@@ -370,8 +370,15 @@ function ruleKmsKey(c: Ctx, sink: FindingSink, notes: string[]): void {
   if (!looksLikePolicy(afterJson)) return;
   const beforeJson = looksLikePolicy(c.before?.policy) ? c.before.policy : null;
   if (beforeJson === afterJson) return;
-  const w = policyWidening(beforeJson, afterJson);
-  if (!w || w === 'unparseable') return;
+  const found = policyWidening(beforeJson, afterJson);
+  if (!found || found === 'unparseable') return;
+  // A new key normally carries AWS's default key policy: kms:* for the account root, which only hands control to IAM.
+  // That statement is the baseline for a created key, not a widening.
+  const rootDelegation = (g: (typeof found.grants)[number]) => /^AWS:(arn:aws[a-z-]*:iam::\d{12}:root|\d{12})$/.test(g.principal) && !g.conditional;
+  const grants = c.action === 'create' ? found.grants.filter((g) => !rootDelegation(g)) : found.grants;
+  if (!grants.length && !found.removedDenies) return;
+  const top = grants[0] ? classify(grants[0]) : null; // grants are ranked, most severe first
+  const w = grants.length === found.grants.length ? found : { ...found, grants, severity: top?.severity ?? 'medium', headline: top?.why ?? found.headline };
   const lines = w.grants.slice(0, 6).map(
     (g) => `Allow ${g.action}${g.resource !== '-' ? ` on ${g.resource}` : ''}${g.principal !== '-' ? ` to ${g.principal}` : ''}${g.conditional ? ' (with condition)' : ''} [Statement ${g.statement}]`,
   );
