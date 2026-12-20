@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { renderMarkdown, renderText, reviewKubernetes, reviewPlanText, verifyEvidence, VERSION, type Review, type Severity } from './core/index';
+import { renderMarkdown, renderSarif, renderText, reviewKubernetes, reviewPlanText, verifyEvidence, VERSION, type Review, type Severity } from './core/index';
 import { addBrief } from './llm';
 
 const HELP = `risklens ${VERSION} - risk-ranked change review with cited evidence
@@ -13,7 +13,7 @@ Usage:
                                            inputs: --plan <file>  |  --before <path> --after <path>
 
 Options:
-  -f, --format <text|md|json>   Output format (default: text)
+  -f, --format <text|md|json|sarif>   Output format (default: text)
   -o, --out <file>              Write the report to a file instead of stdout
       --fail-on <level>         Exit 1 if any finding is at or above: critical | high | medium | low | never (default: never)
       --brief                   Add a short reviewer brief written by a model through Fireworks (Nexus Auto).
@@ -94,7 +94,7 @@ async function main(argv: string[]): Promise<number> {
   const cmd = pos.shift();
   if (opt.help || !cmd) { console.log(HELP); return cmd || opt.help ? 0 : 2; }
   const format = String(opt.format ?? 'text');
-  if (!['text', 'md', 'markdown', 'json'].includes(format)) throw new UsageError(`Unknown format: ${format}`);
+  if (!['text', 'md', 'markdown', 'json', 'sarif'].includes(format)) throw new UsageError(`Unknown format: ${format}`);
   const failOn = String(opt['fail-on'] ?? 'never');
   if (failOn !== 'never' && !LEVELS.includes(failOn as Severity)) throw new UsageError(`Unknown --fail-on level: ${failOn}`);
 
@@ -153,7 +153,10 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const color = !opt['no-color'] && !opt.out && process.stdout.isTTY === true && !process.env.NO_COLOR;
-  const text = format === 'json' ? JSON.stringify(r, null, 2) : format === 'text' ? renderText(r, color) : renderMarkdown(r);
+  const artifactUri = cmd === 'k8s' ? pos[1] : pos[0];
+  const text = format === 'json' ? JSON.stringify(r, null, 2)
+    : format === 'sarif' ? renderSarif(r, artifactUri)
+      : format === 'text' ? renderText(r, color) : renderMarkdown(r);
   if (opt.out) writeFileSync(String(opt.out), text + '\n');
   else console.log(text);
   if (failOn !== 'never') {

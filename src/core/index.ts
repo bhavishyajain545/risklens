@@ -5,7 +5,7 @@ import { looksLikeKubernetes, reviewKubernetes } from './k8s/index';
 export * from './types';
 export { reviewTerraformPlan, isTerraformPlan } from './terraform/index';
 export { reviewKubernetes, parseManifests, looksLikeKubernetes } from './k8s/index';
-export { renderMarkdown, renderText } from './render';
+export { renderMarkdown, renderSarif, renderText } from './render';
 export { resolvePointer, VERDICT_LABEL, fmtUsd, short, VERSION } from './util';
 export { verifyEvidence } from './verify';
 

@@ -49,6 +49,19 @@ describe('cli', () => {
     expect(r.stdout).toMatch(/after:\d+ #\/spec\/template\/spec\/containers\/0\/securityContext\/privileged = true/);
     expect(r.stdout.length).toBeLessThan(60_000);
   });
+  it('sarif output is valid SARIF 2.1.0', () => {
+    const k = run(['k8s', 'examples/k8s/before.yaml', 'examples/k8s/after.yaml', '--format', 'sarif']);
+    expect(k.status).toBe(0);
+    const doc = JSON.parse(k.stdout);
+    expect(doc.version).toBe('2.1.0');
+    expect(doc.runs[0].tool.driver.name).toBe('risklens');
+    expect(doc.runs[0].results.length).toBeGreaterThan(0);
+    expect(doc.runs[0].results.every((res: any) => res.locations[0].physicalLocation.artifactLocation.uri === 'examples/k8s/after.yaml')).toBe(true);
+    const p = run(['plan', PLAN, '--format', 'sarif']);
+    expect(p.status).toBe(0);
+    const pd = JSON.parse(p.stdout);
+    expect(pd.runs[0].results).toHaveLength(reviewPlanText(readFileSync(PLAN, 'utf8')).findings.length);
+  });
   it('directories: cites the file and the line inside that file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'risklens-'));
     for (const side of ['a', 'b']) mkdirSync(join(dir, side, 'apps'), { recursive: true });

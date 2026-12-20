@@ -49,6 +49,57 @@ export function renderMarkdown(r: Review): string {
   return out.join('\n');
 }
 
+const SARIF_LEVEL: Record<Severity, 'error' | 'warning' | 'note'> = {
+  critical: 'error',
+  high: 'error',
+  medium: 'warning',
+  low: 'note',
+  info: 'note',
+};
+
+function sarifLocation(f: Finding, artifactUri: string) {
+  const e = f.evidence.find((ev) => ev.line !== undefined);
+  if (!e) return undefined;
+  const uri = e.file ? `${artifactUri.replace(/\/+$/, '')}/${e.file}` : artifactUri;
+  return { physicalLocation: { artifactLocation: { uri }, region: { startLine: e.line } } };
+}
+
+export function renderSarif(r: Review, artifactUri: string): string {
+  const rules: { id: string; name: string; shortDescription: { text: string } }[] = [];
+  const ruleIndex = new Map<string, number>();
+  for (const f of r.findings) {
+    if (!ruleIndex.has(f.ruleId)) {
+      ruleIndex.set(f.ruleId, rules.length);
+      rules.push({ id: f.ruleId, name: f.ruleId, shortDescription: { text: f.title } });
+    }
+  }
+  const results = r.findings.map((f) => {
+    const loc = r.kind === 'kubernetes' ? sarifLocation(f, artifactUri) : undefined;
+    return {
+      ruleId: f.ruleId,
+      ruleIndex: ruleIndex.get(f.ruleId)!,
+      level: SARIF_LEVEL[f.severity],
+      message: { text: `${f.resource}: ${f.title}. ${f.detail}${f.remediation ? ` Suggested: ${f.remediation}` : ''}` },
+      ...(loc ? { locations: [loc] } : {}),
+    };
+  });
+  return JSON.stringify({
+    $schema: 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json',
+    version: '2.1.0',
+    runs: [{
+      tool: {
+        driver: {
+          name: 'risklens',
+          version: r.version,
+          informationUri: 'https://github.com/bhavishyajain545/risklens',
+          rules,
+        },
+      },
+      results,
+    }],
+  }, null, 2);
+}
+
 const C = { red: 31, yellow: 33, blue: 34, magenta: 35, gray: 90, bold: 1, green: 32 };
 export function renderText(r: Review, color = false): string {
   const paint = (code: number, s: string) => (color ? `\u001b[${code}m${s}\u001b[0m` : s);

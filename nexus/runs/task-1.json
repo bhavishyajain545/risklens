@@ -1,0 +1,51 @@
+{
+  "task": 1,
+  "title": "SARIF output",
+  "routedThroughNexus": true,
+  "requestedModel": "nexus-auto",
+  "started": "2026-12-20T02:15:11Z",
+  "finished": "2026-12-20T02:16:20Z",
+  "agent": {
+    "sessionId": "ses_d6ec4aeafffeBts91VIlg32Tcl",
+    "events": 55,
+    "errors": [],
+    "models": [
+      "auto"
+    ],
+    "providers": [
+      "nexus-fireworks"
+    ],
+    "steps": 14,
+    "tokens": {
+      "input": 44602,
+      "output": 4458,
+      "reasoning": 2891,
+      "cacheRead": 286502,
+      "cacheWrite": 0
+    },
+    "costUsd": 0,
+    "tools": {
+      "read": 8,
+      "bash": 5,
+      "glob": 1,
+      "grep": 1,
+      "edit": 10,
+      "write": 1
+    },
+    "firstTs": 1797732917380,
+    "lastTs": 1797732980770,
+    "export": {
+      "assistantMessages": 14,
+      "providers": [
+        "nexus-fireworks"
+      ],
+      "models": [
+        "auto"
+      ]
+    }
+  },
+  "tests": {
+    "tests": "77 passed (77)",
+    "files": "4 passed (4)"
+  }
+}
