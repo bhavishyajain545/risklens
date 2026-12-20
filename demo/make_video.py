@@ -105,6 +105,42 @@ def cli(page, need):
       <pre style="margin:0;padding:22px 28px;white-space:pre-wrap">{body}</pre></body>""")
 
 
+def nexus(page, need):
+    """Records of the Nexus-routed work, read from this repository when the video is made."""
+    import base64
+    commits = run(["git", "log", "--reverse", "--grep", "^Task ", "--format=%h  %s"], cwd=ROOT).strip().split("\n")
+    rows = ""
+    for n, line in enumerate(commits, 1):
+        d = json.loads((ROOT / "nexus" / "runs" / f"task-{n}.json").read_text(encoding="utf-8"))
+        a, t = d["agent"], d["agent"]["tokens"]
+        rows += (f"<tr><td class=h>{html.escape(line.split()[0])}</td><td>{html.escape(d['title'])}</td><td>{html.escape(', '.join(a['providers']))}</td>"
+                 f"<td class=r>{a['steps']}</td><td class=r>{sum(a['tools'].values())}</td><td class=r>{t['input'] + t['output']:,}</td><td class=g>{html.escape(d['tests']['tests'])}</td></tr>")
+    chart = base64.b64encode((HERE / "nexus-usage-chart.jpg").read_bytes()).decode()
+    brief = (HERE / "nexus-brief-k8s.txt").read_text(encoding="utf-8")
+    brief = brief[brief.index("Reviewer brief"):].rstrip()
+    page.set_content(f"""<body style="margin:0;background:#0a0c10;color:#d7dce8;font:14px/1.5 system-ui,'Segoe UI',sans-serif">
+      <style>table{{border-collapse:collapse;width:100%}}th,td{{padding:7px 12px;text-align:left;border-bottom:1px solid #232938}}th{{color:#8b93a8;font-weight:500;font-size:12px}}
+      .r{{text-align:right}}.h{{font-family:'Cascadia Code',Consolas,monospace;color:#f59e0b}}.g{{color:#4ade80}}.cap{{color:#8b93a8;font-size:12px;margin:6px 0 0}}.p{{color:#f59e0b}}
+      h2{{font:600 15px system-ui;margin:0 0 8px;color:#fff}}</style>
+      <div style="padding:14px 28px;background:#151923;color:#8b93a8;font-size:13px">Built with Fireworks Nexus: records from this repository and the Nexus dashboard, 20 December 2026</div>
+      <div id="a" style="padding:18px 28px">
+        <h2>Five tasks, written by OpenCode through Nexus Auto (Fireworks open models only)</h2>
+        <table><tr><th>Commit</th><th>Task</th><th>Provider recorded by OpenCode</th><th class=r>Steps</th><th class=r>Tool calls</th><th class=r>Tokens in + out</th><th>Unit tests after</th></tr>{rows}</table>
+        <p class=cap>From nexus/runs/. A script, not the agent, ran the tests and made each commit. Two bugs found in review were fixed by hand afterwards (NEXUS.md).</p>
+        <div style="display:flex;gap:24px;align-items:flex-start;margin-top:14px">
+          <img src="data:image/jpeg;base64,{chart}" style="width:560px;border-radius:8px">
+          <div><h2>Nexus dashboard: Analytics, Usage</h2><p style="margin:0">3.95M tokens on 20 December<br>Models chosen by Nexus Auto:<br><span class=h>deepseek-v4p1-flash-1214</span><br><span class=h>glm-5p3</span></p></div>
+        </div>
+      </div>
+      <div id="b" style="display:none">
+        <pre style="margin:0;padding:22px 28px;white-space:pre-wrap;font:13px/1.45 'Cascadia Code',Consolas,monospace"><span class=p>$</span> risklens k8s before.yaml after.yaml --brief        <span style="color:#8b93a8"># the product also calls Nexus Auto; real output, captured 20 December 2026</span>
+   ...
+{html.escape(brief)}</pre>
+      </div></body>""")
+    page.wait_for_timeout(int(need * 1000 * 0.62))
+    page.evaluate("document.getElementById('a').style.display = 'none'; document.getElementById('b').style.display = 'block'")
+
+
 def outro(page, need):
     page.goto(URL)
     page.wait_for_timeout(600)
@@ -127,6 +163,10 @@ SCENES = [
      "So does a volume claim that was deleted while a deployment still mounts it, with the file line that proves it."),
     ("cli", cli, "The same engine is a command line tool for continuous integration. It can write the review as a pull request comment and fail the build on critical findings. "
      "A verify command checks a saved review against the plan it claims to describe."),
+    ("nexus", nexus, "Five features in Risk Lens were written through Fireworks Nexus. I connected Open Code to Nexus with one command, and gave it five tasks. "
+     "Nexus Auto chose an open model for every request: Deep Seek and G L M. A script ran the tests after each task, and committed only when they passed. "
+     "All five passed, in about eight minutes. Then I read the code myself and fixed two bugs by hand. "
+     "My favorite feature about Fireworks Nexus is that I never had to pick a model. It picked for me, and it was fast."),
     ("outro", outro, "Risk Lens is a rule engine, not an oracle, and it says so. It is open source under the M I T licence, with a live demo linked from the repository."),
 ]
 

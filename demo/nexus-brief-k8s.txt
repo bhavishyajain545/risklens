@@ -1,0 +1,147 @@
+RiskLens  BLOCK — needs explicit sign-off  risk 100/100
+Kubernetes diff: 1 create, 5 update, 0 replace, 2 delete, 5 unchanged
+Findings: 5 critical, 4 high, 4 medium, 0 low, 0 info   Cost: +$327.80/month (estimate)
+
+F01 CRITICAL ClusterRole gains every verb on every resource in every API group
+    ClusterRole/-/shop-api  [iam · K8S-RBAC-WIDENED]
+    rules[1] is new compared with the before manifests: verbs [*] on resources [*] in apiGroups [*].
+    It applies cluster-wide wherever the role is bound.
+    Suggested: List the exact verbs and resources the workload needs.
+      ↳ after:164 #/rules/1 = {"apiGroups":["*"],"resources":["*"],"verbs":["*"]}
+
+F02 CRITICAL cluster-admin bound to ServiceAccount:shop/default cluster-wide
+    ClusterRoleBinding/-/shop-debug  [iam · K8S-RBAC-BINDING]
+    ClusterRoleBinding shop-debug grants role cluster-admin to new subject(s):
+    ServiceAccount:shop/default.
+    Suggested: Bind a narrowly scoped Role in the namespaces that need it.
+      ↳ after:186 #/roleRef = {"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"cluster-admin"}
+      ↳ after:190 #/subjects = [{"kind":"ServiceAccount","name":"default","namespace":"shop"}]
+
+F03 CRITICAL Mounts host path /var/run/docker.sock
+    Deployment/shop/api  [exposure · K8S-HOSTPATH]
+    /var/run/docker.sock gives the pod control of the node (container runtime socket, host
+    filesystem or kernel interfaces).
+      ↳ after:60 #/spec/template/spec/volumes/1/hostPath/path = "/var/run/docker.sock"
+
+F04 CRITICAL Container api runs privileged
+    Deployment/shop/api  [exposure · K8S-PRIVILEGED]
+    A privileged container has root on the node: all capabilities, all devices, no seccomp or
+    AppArmor confinement.
+    Suggested: Grant the specific capability needed instead of privileged: true.
+      ↳ after:48 #/spec/template/spec/containers/0/securityContext/privileged = true
+
+F05 CRITICAL PersistentVolumeClaim uploads is removed
+    PersistentVolumeClaim/shop/uploads  [irreversible · K8S-DELETE-STATEFUL]
+    With the default Delete reclaim policy the underlying volume and its data are destroyed with the
+    claim. Still referenced after the change by: Deployment/shop/api.
+    Suggested: Snapshot or back up the volume and check the StorageClass reclaim policy before
+    removing it.
+      ↳ before:127 #/kind = "PersistentVolumeClaim"  (present before, absent after)
+      ↳ before:129 #/metadata/name = "uploads"
+      ↳ before:135 #/spec/resources/requests/storage = "20Gi"
+      ↳ after:55 #/spec/template/spec/volumes = [{"name":"uploads","persistentVolumeClaim":{"claimName":"uploads"}},{"name":"docker","hos…  (Deployment/shop/api still mounts it)
+
+F06 HIGH     Replicas 4 → 0
+    Deployment/shop/worker  [availability · K8S-SCALE-DOWN]
+    Scaling to zero stops the workload entirely.
+      ↳ before:68 #/spec/replicas = 4  (before)
+      ↳ after:68 #/spec/replicas = 0  (after)
+
+F07 HIGH     NetworkPolicy postgres-from-api-only is removed
+    NetworkPolicy/shop/postgres-from-api-only  [exposure · K8S-NETPOL-REMOVED]
+    Pods it selected fall back to whatever other policies allow; with no remaining policy, all
+    traffic to them is allowed.
+      ↳ before:151 #/kind = "NetworkPolicy"  (present before, absent after)
+      ↳ before:153 #/metadata/name = "postgres-from-api-only"
+      ↳ before:157 #/spec/podSelector = {"matchLabels":{"app":"postgres"}}  (pods that lose the policy)
+
+F08 HIGH     Service type changes ClusterIP → LoadBalancer
+    Service/shop/api  [exposure · K8S-SERVICE-EXPOSED]
+    The cloud provider provisions a load balancer with a public address unless an internal
+    annotation is set, and it adds a monthly charge.
+    Suggested: Use an Ingress or an internal load balancer, or set loadBalancerSourceRanges.
+      ↳ before:143 #/spec/type = "ClusterIP"  (before)
+      ↳ after:132 #/spec/type = "LoadBalancer"  (after)
+
+F09 HIGH     Immutable field changed: spec.volumeClaimTemplates
+    StatefulSet/shop/postgres  [availability · K8S-IMMUTABLE-FIELD]
+    The API server rejects updates to spec.volumeClaimTemplates on a StatefulSet. The apply fails,
+    or tooling configured to force/replace deletes and recreates the StatefulSet (all pods restart;
+    volumes are re-bound only if claim names still match).
+    Suggested: Create a new object under a new name and migrate, rather than editing the immutable
+    field in place.
+      ↳ before:118 #/spec/volumeClaimTemplates = [{"metadata":{"name":"data"},"spec":{"accessModes":["ReadWriteOnce"],"resources":{"reques…  (before)
+      ↳ after:118 #/spec/volumeClaimTemplates = [{"metadata":{"name":"data"},"spec":{"accessModes":["ReadWriteOnce"],"resources":{"reques…  (after)
+
+F10 MEDIUM   Estimated run-rate change +$327.80/month (from resource requests)
+    Deployment/shop/api  [cost · K8S-COST]
+    Deployment/shop/api: 3 x (0.5 vCPU, 0.5 GiB) → 6 x (2 vCPU, 4 GiB) (+$324.00/mo);
+    Deployment/shop/worker: 4 x (0.25 vCPU, 0.25 GiB) → 0 x (0.25 vCPU, 0.25 GiB) (-$27.20/mo);
+    Service/shop/api: ClusterIP Service → LoadBalancer Service (+$18.00/mo);
+    StatefulSet/shop/postgres: 1 x (1 vCPU, 2 GiB, 50 GiB disk) → 1 x (1 vCPU, 2 GiB, 200 GiB disk)
+    (+$15.00/mo); PersistentVolumeClaim/shop/uploads: removed 20 GiB volume (-$2.00/mo). Estimate
+    only: Indicative rates: $24 per requested vCPU-month, $3.20 per requested GiB-month (roughly a
+    general-purpose on-demand node), $18 per LoadBalancer Service-month, $0.10 per GiB-month of
+    persistent volume. Based on resource requests, not real usage; DaemonSets and autoscaling are
+    not modelled.
+      ↳ before:22 #/spec/replicas = 3  (before)
+      ↳ after:22 #/spec/replicas = 6  (after)
+      ↳ before:46 #/spec/template/spec/containers/0/resources/requests = {"cpu":"500m","memory":"512Mi"}  (before)
+      ↳ after:42 #/spec/template/spec/containers/0/resources/requests = {"cpu":"2","memory":"4Gi"}  (after)
+      ↳ before:68 #/spec/replicas = 4  (before)
+      ↳ after:68 #/spec/replicas = 0  (after)
+      ↳ before:85 #/spec/template/spec/containers/0/resources/requests = {"cpu":"250m","memory":"256Mi"}  (before)
+      ↳ after:85 #/spec/template/spec/containers/0/resources/requests = {"cpu":"250m","memory":"256Mi"}  (after)
+      ↳ before:143 #/spec/type = "ClusterIP"  (before)
+      ↳ after:132 #/spec/type = "LoadBalancer"  (after)
+      ↳ before:98 #/spec/replicas = 1  (before)
+      ↳ after:98 #/spec/replicas = 1  (after)
+      ↳ before:112 #/spec/template/spec/containers/0/resources/requests = {"cpu":"1","memory":"2Gi"}  (before)
+      ↳ after:112 #/spec/template/spec/containers/0/resources/requests = {"cpu":"1","memory":"2Gi"}  (after)
+      ↳ before:135 #/spec/resources/requests/storage = "20Gi"  (before)
+
+F11 MEDIUM   Container api uses a mutable image tag (registry.example/shop/api)
+    Deployment/shop/api  [availability · K8S-IMAGE-MUTABLE]
+    An untagged or :latest image means the running code can change on any pod restart, and a
+    rollback is not reproducible.
+    Suggested: Pin a version tag or, better, a digest.
+      ↳ after:34 #/spec/template/spec/containers/0/image = "registry.example/shop/api"
+      ↳ before:34 #/spec/template/spec/containers/0/image = "registry.example/shop/api:1.14.2"  (before)
+
+F12 MEDIUM   readinessProbe removed from container api
+    Deployment/shop/api  [availability · K8S-PROBE-REMOVED]
+    Pods receive traffic as soon as they start, ready or not; bad rollouts are no longer held back.
+      ↳ before:41 #/spec/template/spec/containers/0/readinessProbe = {"httpGet":{"path":"/healthz","port":8080}}  (present before, absent after)
+      ↳ after:33 #/spec/template/spec/containers/0/name = "api"
+
+F13 MEDIUM   Container api may now run as root
+    Deployment/shop/api  [exposure · K8S-RUN-AS-ROOT]
+    runAsNonRoot was true and is no longer set.
+      ↳ before:52 #/spec/template/spec/containers/0/securityContext = {"runAsNonRoot":true,"allowPrivilegeEscalation":false}  (before)
+      ↳ after:33 #/spec/template/spec/containers/0/name = "api"
+
+Cost estimate (indicative list prices)
+       +$324.00/mo  Deployment/shop/api  3 x (0.5 vCPU, 0.5 GiB) → 6 x (2 vCPU, 4 GiB)
+        -$27.20/mo  Deployment/shop/worker  4 x (0.25 vCPU, 0.25 GiB) → 0 x (0.25 vCPU, 0.25 GiB)
+        +$15.00/mo  StatefulSet/shop/postgres  1 x (1 vCPU, 2 GiB, 50 GiB disk) → 1 x (1 vCPU, 2 GiB, 200 GiB disk)
+         -$2.00/mo  PersistentVolumeClaim/shop/uploads  removed 20 GiB volume
+        +$18.00/mo  Service/shop/api  ClusterIP Service → LoadBalancer Service
+       +$327.80/mo  total
+
+Reviewer brief (written by deepseek-v4p1-flash-1214-ultrafast; findings above are rule-based)
+    This change grants cluster-admin and wildcard cluster-wide permissions (F01, F02), runs the api
+    pod privileged with the host docker socket (F03, F04), and irreversibly deletes the uploads PVC
+    still referenced by the Deployment (F05). It also changes an immutable StatefulSet field (F09),
+    removes the postgres NetworkPolicy (F07), scales worker to zero (F06), and exposes the api via a
+    public LoadBalancer (F08). These must be resolved before merge.
+    - F01: Why does shop-api need wildcard verbs, resources and apiGroups cluster-wide, and which
+      bindings use rules[1]?
+    - F02: Who requires cluster-admin for ServiceAccount shop/default, and can it be scoped to a
+      namespaced Role instead?
+    - F03: What workload function requires mounting /var/run/docker.sock, and how is node-level
+      compromise contained?
+    - F05: Was uploads data migrated before PVC removal, and what reclaim policy protects the
+      underlying volume?
+    - F09: How will the volumeClaimTemplates change be applied without deleting and recreating the
+      postgres StatefulSet?
+

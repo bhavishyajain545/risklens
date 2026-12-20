@@ -2,7 +2,7 @@
 
 Record each part as its own file on your phone, named as shown, and put them in `demo/voice/`. Natural pace; small mistakes are fine. English or Hindi both count, but it must be your own voice.
 
-The Nexus part (`nexus.m4a`) is written after the Nexus runs, so that it says only what happened.
+The Nexus part (`nexus.m4a`) was written after the Nexus runs, so that it says only what happened. The rules ask for the sentence that starts "My favorite feature about Fireworks Nexus is"; say what is true for you.
 
 ## intro.m4a
 
@@ -31,6 +31,10 @@ Kubernetes manifests work the same way. Before and after go in. A privileged con
 ## cli.m4a
 
 The same engine is a command line tool for continuous integration. It can write the review as a pull request comment and fail the build on critical findings. A verify command checks a saved review against the plan it claims to describe.
+
+## nexus.m4a
+
+Five features in RiskLens were written through Fireworks Nexus. I connected OpenCode to Nexus with one command, and gave it five tasks. Nexus Auto chose an open model for every request: DeepSeek and GLM. A script ran the tests after each task, and committed only when they passed. All five passed, in about eight minutes. Then I read the code myself and fixed two bugs by hand. My favorite feature about Fireworks Nexus is that I never had to pick a model. It picked for me, and it was fast.
 
 ## outro.m4a
 
