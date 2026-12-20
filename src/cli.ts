@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { renderMarkdown, renderSarif, renderText, reviewKubernetes, reviewPlanText, verifyEvidence, VERSION, type Review, type Severity } from './core/index';
+import { mergePrices, renderMarkdown, renderSarif, renderText, reviewKubernetes, reviewPlanText, verifyEvidence, VERSION, type PriceTables, type Review, type Severity } from './core/index';
 import { addBrief } from './llm';
 
 const HELP = `risklens ${VERSION} - risk-ranked change review with cited evidence
@@ -18,6 +18,7 @@ Options:
       --fail-on <level>         Exit 1 if any finding is at or above: critical | high | medium | low | never (default: never)
       --brief                   Add a short reviewer brief written by a model through Fireworks (Nexus Auto).
                                 Needs FIREWORKS_API_KEY. Optional: RISKLENS_MODEL (default auto), RISKLENS_BASE_URL.
+      --prices <file.json>      Merge a custom monthly USD price table over the built-in one (plan command).
       --no-color                Disable ANSI colours
   -h, --help / -v, --version
 
@@ -76,7 +77,7 @@ const LEVELS: Severity[] = ['critical', 'high', 'medium', 'low'];
 async function main(argv: string[]): Promise<number> {
   const pos: string[] = [];
   const opt: Record<string, string | boolean> = {};
-  const takesValue = new Set(['format', 'out', 'fail-on', 'plan', 'before', 'after']);
+  const takesValue = new Set(['format', 'out', 'fail-on', 'plan', 'before', 'after', 'prices']);
   const alias: Record<string, string> = { f: 'format', o: 'out', h: 'help', v: 'version' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -97,6 +98,14 @@ async function main(argv: string[]): Promise<number> {
   if (!['text', 'md', 'markdown', 'json', 'sarif'].includes(format)) throw new UsageError(`Unknown format: ${format}`);
   const failOn = String(opt['fail-on'] ?? 'never');
   if (failOn !== 'never' && !LEVELS.includes(failOn as Severity)) throw new UsageError(`Unknown --fail-on level: ${failOn}`);
+  let prices: PriceTables | undefined;
+  if (opt.prices !== undefined) {
+    const file = String(opt.prices);
+    const text = readInput(file);
+    let doc: unknown;
+    try { doc = JSON.parse(text.replace(/^﻿/, '')); } catch (e) { throw new UsageError(`Prices file is not valid JSON (${(e as Error).message}): ${file}`); }
+    try { prices = mergePrices(doc); } catch (e) { throw new UsageError(`Invalid prices file ${file}: ${(e as Error).message}`); }
+  }
 
   let r: Review;
   let inputs: { plan?: string; before?: string; after?: string };
@@ -120,7 +129,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === 'plan') {
     if (pos.length !== 1) throw new UsageError('Usage: risklens plan <plan.json | ->');
     const plan = readInput(pos[0]);
-    try { r = reviewPlanText(plan); } catch (e) { throw new UsageError((e as Error).message); }
+    try { r = reviewPlanText(plan, { prices }); } catch (e) { throw new UsageError((e as Error).message); }
     inputs = { plan };
   } else if (cmd === 'k8s') {
     if (pos.length !== 2) throw new UsageError('Usage: risklens k8s <before> <after>');

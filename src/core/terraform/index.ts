@@ -2,7 +2,7 @@ import type { Action, CostItem, Evidence, ResourceChange, Review, Severity } fro
 import { FindingSink, asArray, finalize, fmtUsd, isObj, ptr, resolvePointer, round2 } from '../util';
 import { buildEdges, configAddress, dependentsOf } from './graph';
 import { looksLikePolicy, policyWidening } from './iam';
-import { COST_ASSUMPTIONS, PRICED_TYPES, price } from './cost';
+import { BUILTIN_PRICE_TABLES, COST_ASSUMPTIONS, PRICED_TYPES, price, type PriceTables } from './cost';
 
 /** Resource types whose destruction loses data or identity that a re-apply cannot bring back. */
 const STATEFUL: RegExp[] = [
@@ -62,10 +62,15 @@ export function isTerraformPlan(doc: unknown): boolean {
   return isObj(doc) && (Array.isArray(doc.resource_changes) || (typeof doc.format_version === 'string' && ('planned_values' in doc || 'configuration' in doc)));
 }
 
-export function reviewTerraformPlan(plan: any): Review {
+export interface TerraformReviewOptions {
+  prices?: PriceTables;
+}
+
+export function reviewTerraformPlan(plan: any, opts: TerraformReviewOptions = {}): Review {
   if (!isTerraformPlan(plan)) {
     throw new Error('Not a Terraform plan JSON. Produce one with: terraform plan -out=tfplan && terraform show -json tfplan > plan.json');
   }
+  const prices = opts.prices ?? BUILTIN_PRICE_TABLES;
   const sink = new FindingSink();
   const notes: string[] = [];
   const changes: ResourceChange[] = [];
@@ -161,8 +166,8 @@ export function reviewTerraformPlan(plan: any): Review {
 
     // Cost
     if (PRICED_TYPES.has(type)) {
-      const b = action === 'create' ? null : price(type, ctx.before);
-      const a = action === 'delete' ? null : price(type, ctx.after);
+      const b = action === 'create' ? null : price(type, ctx.before, prices);
+      const a = action === 'delete' ? null : price(type, ctx.after, prices);
       if ((action !== 'create' && !b && ctx.before) || (action !== 'delete' && !a && ctx.after)) unpriced++;
       const bm = b?.monthly ?? 0, am = a?.monthly ?? 0;
       if ((b || a) && round2(bm) !== round2(am)) {

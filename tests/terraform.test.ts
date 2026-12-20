@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { reviewPlanText, reviewTerraformPlan, verifyEvidence } from '../src/core/index';
+import { mergePrices, reviewPlanText, reviewTerraformPlan, verifyEvidence } from '../src/core/index';
 import { covers, policyWidening } from '../src/core/terraform/iam';
 import { buildEdges, dependentsOf, configAddress } from '../src/core/terraform/graph';
 import { plan, policy } from './helpers';
@@ -303,6 +303,67 @@ describe('dependency graph', () => {
   it('degrades gracefully without a configuration block', () => {
     const r = reviewTerraformPlan(plan([{ type: 'aws_vpc', actions: ['delete'], before: {} }]));
     expect(r.notes.join(' ')).toMatch(/blast radius/);
+  });
+});
+
+describe('indicative Cloud SQL and Azure VM prices', () => {
+  it('prices a Google Cloud SQL tier from settings.tier and cites it', () => {
+    const p = plan([{ type: 'google_sql_database_instance', actions: ['create'], after: { name: 'db', settings: [{ tier: 'db-n1-standard-2' }] } }]);
+    const r = reviewTerraformPlan(p);
+    expect(r.cost.items).toHaveLength(1);
+    expect(r.cost.items[0].afterMonthly).toBe(100);
+    expect(r.cost.items[0].description).toMatch(/Cloud SQL db-n1-standard-2/);
+    expect(r.cost.items[0].evidence[0].pointer).toBe('/resource_changes/0/change/after/settings/0/tier');
+    expect(verifyEvidence(r, { plan: JSON.stringify(p) })).toEqual([]);
+  });
+  it('prices Linux and Windows Azure VMs by size, with Windows marked higher', () => {
+    const p = plan([
+      { type: 'azurerm_linux_virtual_machine', name: 'linux', actions: ['create'], after: { size: 'Standard_D4s_v3' } },
+      { type: 'azurerm_windows_virtual_machine', name: 'win', actions: ['create'], after: { size: 'Standard_D4s_v3' } },
+    ]);
+    const r = reviewTerraformPlan(p);
+    const linux = r.cost.items.find((c) => c.resource === 'azurerm_linux_virtual_machine.linux')!;
+    const win = r.cost.items.find((c) => c.resource === 'azurerm_windows_virtual_machine.win')!;
+    expect(linux.afterMonthly).toBe(140.2);
+    expect(win.afterMonthly).toBe(350);
+    expect(win.afterMonthly).toBeGreaterThan(linux.afterMonthly);
+    expect(linux.description).toMatch(/Azure Linux VM Standard_D4s_v3/);
+    expect(win.description).toMatch(/Azure Windows VM Standard_D4s_v3/);
+    expect(linux.evidence[0].pointer).toBe('/resource_changes/0/change/after/size');
+  });
+  it('leaves unknown Cloud SQL tiers and Azure VM sizes unpriced and counts them in the note', () => {
+    const p = plan([
+      { type: 'google_sql_database_instance', actions: ['create'], after: { settings: [{ tier: 'db-custom-99' }] } },
+      { type: 'azurerm_linux_virtual_machine', actions: ['create'], after: { size: 'Standard_NOPE' } },
+      { type: 'azurerm_windows_virtual_machine', actions: ['create'], after: { size: 'Standard_NOPE' } },
+    ]);
+    const r = reviewTerraformPlan(p);
+    expect(r.cost.items).toEqual([]);
+    expect(r.notes.join(' ')).toMatch(/3 priced-type resource\(s\) use a size that is not in the built-in price table/);
+  });
+  it('merges user price tables over the built-in one without dropping built-in sizes', () => {
+    const prices = mergePrices({
+      aws_instance: { 'x9.mega': 123.45 },
+      google_sql_database_instance: { 'db-n1-standard-2': 99 },
+      azurerm_linux_virtual_machine: { 'Standard_NOPE': 12 },
+    });
+    const p = plan([
+      { type: 'aws_instance', name: 'custom', actions: ['create'], after: { instance_type: 'x9.mega' } },
+      { type: 'aws_instance', name: 'builtin', actions: ['create'], after: { instance_type: 't3.micro' } },
+      { type: 'google_sql_database_instance', actions: ['create'], after: { settings: [{ tier: 'db-n1-standard-2' }] } },
+      { type: 'azurerm_linux_virtual_machine', actions: ['create'], after: { size: 'Standard_NOPE' } },
+    ]);
+    const r = reviewTerraformPlan(p, { prices });
+    expect(r.cost.items.find((c) => c.resource === 'aws_instance.custom')!.afterMonthly).toBe(123.45);
+    expect(r.cost.items.find((c) => c.resource === 'aws_instance.builtin')!.afterMonthly).toBeCloseTo(0.0104 * 730, 2);
+    expect(r.cost.items.find((c) => c.resource === 'google_sql_database_instance.x')!.afterMonthly).toBe(99);
+    expect(r.cost.items.find((c) => c.resource === 'azurerm_linux_virtual_machine.x')!.afterMonthly).toBe(12);
+  });
+  it('rejects malformed user price tables', () => {
+    expect(() => mergePrices([])).toThrow(/JSON object/);
+    expect(() => mergePrices({ nope: { a: 1 } })).toThrow(/Unknown resource type/);
+    expect(() => mergePrices({ aws_instance: { 'x9.mega': -1 } })).toThrow(/non-negative number/);
+    expect(() => mergePrices({ aws_instance: { 'x9.mega': 'cheap' } })).toThrow(/non-negative number/);
   });
 });
 

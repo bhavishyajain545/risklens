@@ -84,7 +84,7 @@ Values Terraform marks sensitive and Kubernetes Secret data are never echoed.
 | IAM widening | policy documents compared statement by statement against the previous version: new wildcard actions, `Resource: *`, public principals, dropped conditions, removed Deny; admin managed policies; broad GCP and Azure roles; KMS key policies; Lambda permissions with a wildcard principal and no source restriction | new Role/ClusterRole rules (wildcards, secrets, escalate/bind/impersonate); bindings to cluster-admin or to anonymous subjects |
 | Exposure | new ingress from `0.0.0.0/0` or `::/0` (ranked by port), databases made public, EKS API endpoint opened to `0.0.0.0/0`, S3 public access block removed, public ACLs, `allUsers`, CloudTrail logging or multi-region coverage and GuardDuty detectors switched off | privileged containers, dangerous capabilities, host namespaces, hostPath mounts, Services switched to LoadBalancer or NodePort, removed NetworkPolicy, source ranges dropped, removed Ingress TLS (or a host dropped from it), `automountServiceAccountToken` switched on, Namespace Pod Security `enforce` label loosened or removed |
 | Blast radius | dependents of anything destroyed or replaced, from the plan's own reference graph (follows module inputs and outputs) | workloads that consume a changed or removed ConfigMap, Secret, PVC |
-| Cost | monthly delta for common compute, database, cache, NAT, load balancer and disk types | delta from replicas x resource requests, LoadBalancers, volumes |
+| Cost | monthly delta for common compute, database, cache, NAT, load balancer and disk types (including Cloud SQL tiers and Azure Linux/Windows VM sizes) | delta from replicas x resource requests, LoadBalancers, volumes |
 | Availability | delete-then-create replacements, deletions | immutable field edits, scale to zero or to one, removed probes and limits, `Recreate` strategy, mutable image tags |
 
 "New" always means compared with before: an HTTPS port that was already open, or a container that was already privileged, is not reported again.
@@ -94,13 +94,30 @@ Verdict: any critical finding blocks; any high finding asks for a careful review
 ## Limits, stated plainly
 
 - It is a rule engine with roughly forty patterns. No finding does not mean no risk.
-- Cost figures come from a small built-in table of indicative on-demand list prices (us-east-1 / us-central1) and, for Kubernetes, from resource requests at flat rates. They are order-of-magnitude estimates. Sizes that are not in the table are left out and counted in a note, not guessed. Use a pricing tool for real numbers.
+- Cost figures come from a small built-in table of indicative on-demand list prices (us-east-1 / us-central1 / Azure East US) and, for Kubernetes, from resource requests at flat rates. They are order-of-magnitude estimates; Cloud SQL and Azure VM entries in particular are clearly indicative, and Azure Windows includes only an approximate licence uplift. Sizes that are not in the table are left out and counted in a note, not guessed. Use a pricing tool for real numbers, or overlay your own table with `--prices` below.
 - Blast radius for Terraform comes from static references in the plan's `configuration` block. References to a module output are linked to every resource in that module, which over-counts. Dependencies that exist only at runtime (an app that reads a bucket by name) are invisible.
 - IAM comparison understands AWS-style policy JSON. It does not evaluate permission boundaries, SCPs or resource policies on the other side.
 - Policies and attributes that are "known after apply" cannot be reviewed; the report says which ones.
 - Kubernetes input is plain YAML manifests. Helm and Kustomize work once rendered. Objects are matched by kind, namespace and name.
 - The example plan was produced by real Terraform against [moto](https://github.com/getmoto/moto), a local AWS mock, not a real AWS account. `resource_drift` entries in it are an artefact of the mock.
 - `--brief` (below) has been tested against a local stub of the chat-completions API only; see [NEXUS.md](NEXUS.md).
+
+## Optional: your own prices
+
+`--prices <file.json>` merges a user table of monthly USD prices over the built-in one for `risklens plan`. Keys are Terraform resource types and values are size -> monthly USD; sizes you omit keep their built-in price, and unknown sizes stay unpriced and counted in the note.
+
+```bash
+risklens plan plan.json --prices prices.json
+```
+
+```json
+{
+  "aws_instance": { "m8g.xlarge": 210.0 },
+  "google_sql_database_instance": { "db-custom-2-7680": 105.0 },
+  "azurerm_linux_virtual_machine": { "Standard_D32s_v5": 1120.0 },
+  "azurerm_windows_virtual_machine": { "Standard_D32s_v5": 1560.0 }
+}
+```
 
 ## Optional: a reviewer brief from a model
 

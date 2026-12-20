@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { addBrief, parseBrief } from '../src/llm';
 import { reviewPlanText } from '../src/core/index';
+import { plan } from './helpers';
 
 const PLAN = 'examples/terraform/shop/plan.json';
 const run = (args: string[], input?: string, env: Record<string, string> = {}) =>
@@ -87,6 +88,33 @@ describe('cli', () => {
     }
     expect(run([]).status).toBe(2);
     expect(run(['--help']).status).toBe(0);
+  });
+  it('--prices merges a user table over the built-in one and still notes unknown sizes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'risklens-'));
+    const planFile = join(dir, 'plan.json');
+    const pricesFile = join(dir, 'prices.json');
+    writeFileSync(planFile, JSON.stringify(plan([
+      { type: 'aws_instance', name: 'custom', actions: ['create'], after: { instance_type: 'x9.mega' } },
+      { type: 'aws_instance', name: 'builtin', actions: ['create'], after: { instance_type: 't3.micro' } },
+      { type: 'google_sql_database_instance', name: 'sql', actions: ['create'], after: { settings: [{ tier: 'db-custom-2-7680' }] } },
+      { type: 'azurerm_linux_virtual_machine', name: 'vm', actions: ['create'], after: { size: 'Standard_NOPE' } },
+    ])));
+    writeFileSync(pricesFile, JSON.stringify({
+      aws_instance: { 'x9.mega': 123.45 },
+      google_sql_database_instance: { 'db-custom-2-7680': 105 },
+    }));
+    const r = run(['plan', planFile, '--prices', pricesFile, '-f', 'json']);
+    expect(r.status).toBe(0);
+    const review = JSON.parse(r.stdout);
+    expect(review.cost.items.find((c: any) => c.resource === 'aws_instance.custom').afterMonthly).toBe(123.45);
+    expect(review.cost.items.find((c: any) => c.resource === 'aws_instance.builtin').afterMonthly).toBeCloseTo(0.0104 * 730, 2);
+    expect(review.cost.items.find((c: any) => c.resource === 'google_sql_database_instance.sql').afterMonthly).toBe(105);
+    expect(review.notes.join(' ')).toMatch(/1 priced-type resource\(s\) use a size that is not in the built-in price table/);
+    const bad = join(dir, 'bad.json');
+    writeFileSync(bad, '{"aws_instance":{"x9.mega":"free"}}');
+    const err = run(['plan', planFile, '--prices', bad]);
+    expect(err.status).toBe(2);
+    expect(err.stderr).toMatch(/^risklens: Invalid prices file/);
   });
   it('--brief without a key warns and still prints the rule-based review', () => {
     const r = run(['plan', PLAN, '--brief'], undefined, { FIREWORKS_API_KEY: '' });
