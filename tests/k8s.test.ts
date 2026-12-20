@@ -138,6 +138,57 @@ describe('rules in isolation', () => {
     expect(r.findings.map((f) => f.ruleId)).toEqual(['K8S-SHARED-CONFIG']);
     expect(r.dependents['ConfigMap/prod/c']).toEqual(['Deployment/prod/w1', 'Deployment/prod/w2']);
   });
+  it('Ingress: TLS removed or a host dropped from tls is flagged; added, unchanged or fully removed hosts are not', () => {
+    const ingress = (tls: string, hosts = 'shop.example.com, api.example.com') => `apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: shop, namespace: prod}
+spec:
+  rules:
+${['shop.example.com', 'api.example.com'].filter((h) => hosts.includes(h)).map((h) => `    - host: ${h}\n      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}]}\n`).join('')}${tls}`;
+    const both = '  tls:\n    - hosts: [shop.example.com, api.example.com]\n      secretName: shop-tls\n';
+    const one = '  tls:\n    - hosts: [shop.example.com]\n      secretName: shop-tls\n';
+    expect(ids(ingress(both), ingress(one))).toEqual(['K8S-INGRESS-TLS-REMOVED:high']);
+    expect(ids(ingress(both), ingress(''))).toEqual(['K8S-INGRESS-TLS-REMOVED:high']);
+    expect(ids(ingress(one), ingress(both))).toEqual([]);
+    expect(ids(ingress(both), ingress(both))).toEqual([]);
+    // api.example.com loses both its rule and its tls entry: it is no longer exposed, so not flagged
+    expect(ids(ingress(both), ingress(one, 'shop.example.com'))).toEqual([]);
+    const r = reviewKubernetes(ingress(both), ingress(one));
+    expect(r.findings[0].title).toContain('api.example.com');
+    expect(verifyEvidence(r, { before: ingress(both), after: ingress(one) })).toEqual([]);
+    expect(r.findings[0].evidence.map((e) => e.source).sort()).toEqual(['after', 'before']);
+  });
+  it('automountServiceAccountToken false → true (or absent) on a workload or ServiceAccount is flagged; the other directions are not', () => {
+    const off = deploy('      automountServiceAccountToken: false\n');
+    expect(ids(off, deploy('      automountServiceAccountToken: true\n'))).toEqual(['K8S-AUTOMOUNT-TOKEN:medium']);
+    expect(ids(off, deploy())).toEqual(['K8S-AUTOMOUNT-TOKEN:medium']);
+    expect(ids(deploy(), deploy('      automountServiceAccountToken: true\n'))).toEqual([]);
+    expect(ids(off, off.replace('replicas: 3', 'replicas: 4'))).toEqual([]);
+    const sa = (tok: string) => `apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: build, namespace: prod}\n${tok}`;
+    expect(ids(sa('automountServiceAccountToken: false\n'), sa('automountServiceAccountToken: true\n'))).toEqual(['K8S-AUTOMOUNT-TOKEN:medium']);
+    expect(ids(sa('automountServiceAccountToken: false\n'), sa(''))).toEqual(['K8S-AUTOMOUNT-TOKEN:medium']);
+    expect(ids(sa(''), sa('automountServiceAccountToken: true\n'))).toEqual([]);
+    expect(ids(sa('automountServiceAccountToken: false\n'), sa('automountServiceAccountToken: false\n'))).toEqual([]);
+    const r = reviewKubernetes(sa('automountServiceAccountToken: false\n'), sa('automountServiceAccountToken: true\n'));
+    expect(verifyEvidence(r, { before: sa('automountServiceAccountToken: false\n'), after: sa('automountServiceAccountToken: true\n') })).toEqual([]);
+  });
+  it('Namespace pod-security enforce label loosened or removed is flagged; tightened or unchanged is not', () => {
+    const ns = (label: string) => `apiVersion: v1\nkind: Namespace\nmetadata:\n  name: prod\n${label ? `  labels:\n    pod-security.kubernetes.io/enforce: ${label}\n` : ''}`;
+    expect(ids(ns('restricted'), ns('baseline'))).toEqual(['K8S-POD-SECURITY-LOOSENED:medium']);
+    expect(ids(ns('restricted'), ns('privileged'))).toEqual(['K8S-POD-SECURITY-LOOSENED:high']);
+    expect(ids(ns('baseline'), ns('privileged'))).toEqual(['K8S-POD-SECURITY-LOOSENED:high']);
+    expect(ids(ns('restricted'), ns(''))).toEqual(['K8S-POD-SECURITY-LOOSENED:high']);
+    expect(ids(ns('baseline'), ns('restricted'))).toEqual([]);
+    expect(ids(ns('privileged'), ns('baseline'))).toEqual([]);
+    expect(ids(ns('restricted'), ns('restricted'))).toEqual([]);
+    expect(ids(ns('restricted'), ns('restricted:v1.29'))).toEqual([]);
+    expect(ids('', ns('privileged'))).toEqual([]);
+    const r = reviewKubernetes(ns('restricted'), ns('baseline'));
+    expect(r.findings[0].title).toContain('restricted → baseline');
+    expect(verifyEvidence(r, { before: ns('restricted'), after: ns('baseline') })).toEqual([]);
+    const removed = reviewKubernetes(ns('restricted'), ns(''));
+    expect(verifyEvidence(removed, { before: ns('restricted'), after: ns('') })).toEqual([]);
+  });
 });
 
 describe('robustness', () => {

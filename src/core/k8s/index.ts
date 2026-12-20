@@ -48,6 +48,7 @@ export function looksLikeKubernetes(text: string): boolean {
 }
 
 const WORKLOADS = new Set(['Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet', 'Job', 'CronJob', 'Pod']);
+const PSS_RANK: Record<string, number> = { privileged: 0, baseline: 1, restricted: 2 };
 const podSpecPath = (kind: string): string[] | null =>
   kind === 'Pod' ? ['spec'] : kind === 'CronJob' ? ['spec', 'jobTemplate', 'spec', 'template', 'spec'] : WORKLOADS.has(kind) ? ['spec', 'template', 'spec'] : null;
 const get = (o: any, path: (string | number)[]) => resolvePointer(o, ptr(...path)) as any;
@@ -256,6 +257,41 @@ export function reviewKubernetes(beforeText: string, afterText: string): Review 
       }
     }
 
+    // ---- Pod Security Admission ----
+    if (b && a.kind === 'Namespace') {
+      const label = 'pod-security.kubernetes.io/enforce';
+      const level = (v: unknown) => {
+        const s = String(v ?? '').split(':')[0];
+        return s in PSS_RANK ? s : undefined;
+      };
+      const bl = level(b.obj.metadata?.labels?.[label]), al = level(a.obj.metadata?.labels?.[label]);
+      if (bl !== undefined && (al === undefined || PSS_RANK[al] < PSS_RANK[bl]))
+        sink.add({
+          ruleId: 'K8S-POD-SECURITY-LOOSENED', category: 'exposure', severity: al === 'baseline' ? 'medium' : 'high', resource: key,
+          title: `Namespace ${a.name} Pod Security enforcement ${bl} → ${al ?? 'removed'}`,
+          detail:
+            al === undefined
+              ? `The ${label} label is gone, so Pod Security Admission no longer restricts which pods are admitted to this namespace.`
+              : al === 'baseline'
+                ? 'Baseline blocks only the most dangerous pod settings; the restricted-mode controls (non-root, dropped capabilities, seccomp) are no longer enforced.'
+                : 'Privileged mode disables Pod Security Admission checks in this namespace: pods can run privileged, with hostPath volumes and host namespaces.',
+          evidence: some(cite('before', b, ['metadata', 'labels', label], 'before'), cite('after', a, ['metadata', 'labels', label], 'after') ?? cite('after', a, ['metadata', 'labels'], 'after: label removed')),
+          remediation: 'Keep enforce at restricted (or at least baseline) and use the warn/audit labels for a gradual rollout.',
+        });
+    }
+
+    // ---- ServiceAccount token automounting ----
+    if (b && a.kind === 'ServiceAccount') {
+      const btok = b.obj.automountServiceAccountToken, atok = a.obj.automountServiceAccountToken;
+      if (btok === false && atok !== false)
+        sink.add({
+          ruleId: 'K8S-AUTOMOUNT-TOKEN', category: 'exposure', severity: 'medium', resource: key, title: `ServiceAccount ${a.name} automounts tokens again`,
+          detail: `automountServiceAccountToken was false${atok === true ? ' and is now true' : ' and is no longer set (the default is true)'}. Every pod that uses this ServiceAccount and does not opt out itself gets the account token mounted, so any process in it can call the API with its permissions.`,
+          evidence: some(cite('before', b, ['automountServiceAccountToken'], 'before'), atok === true ? cite('after', a, ['automountServiceAccountToken'], 'after') : null),
+          remediation: 'Keep automountServiceAccountToken: false and mount a projected, short-lived token only in the workloads that need API access.',
+        });
+    }
+
     // ---- Services / Ingress ----
     if (a.kind === 'Service') {
       const bt = b?.obj.spec?.type ?? 'ClusterIP', at = a.obj.spec?.type ?? 'ClusterIP';
@@ -289,6 +325,31 @@ export function reviewKubernetes(beforeText: string, afterText: string): Review 
           ruleId: 'K8S-INGRESS-HOST', category: 'exposure', severity: 'low', resource: key, title: `Ingress exposes new host(s): ${idx.map((x) => x.h).join(', ')}`,
           detail: 'New hostnames are routed to in-cluster services.', evidence: some(...idx.map(({ i }) => cite('after', a, ['spec', 'rules', i, 'host']) ?? cite('after', a, ['spec', 'rules', i]))),
         });
+    }
+
+    if (a.kind === 'Ingress' && b) {
+      const tlsHosts = (o2: K8sObject) => asArray<any>(o2.obj.spec?.tls).flatMap((t) => asArray<string>(t?.hosts).map(String));
+      const oldHosts = new Set(tlsHosts(b)), newHosts = new Set(tlsHosts(a));
+      const stillRouted = (h: string) => asArray<any>(a.obj.spec?.rules).findIndex((r) => String(r?.host ?? '*') === h);
+      const tlsRemoved = asArray<any>(b.obj.spec?.tls).length > 0 && !asArray<any>(a.obj.spec?.tls).length;
+      const dropped = tlsRemoved ? [] : [...oldHosts].filter((h) => !newHosts.has(h) && stillRouted(h) >= 0);
+      if (tlsRemoved || dropped.length) {
+        sink.add({
+          ruleId: 'K8S-INGRESS-TLS-REMOVED', category: 'exposure', severity: 'high', resource: key,
+          title: tlsRemoved ? `Ingress ${a.name} drops its TLS configuration` : `Ingress ${a.name} drops TLS for host(s): ${dropped.join(', ')}`,
+          detail: tlsRemoved
+            ? 'spec.tls is gone, so every host this Ingress routes is served without its configured certificate (plain HTTP, or the controller default certificate).'
+            : `${dropped.join(', ')} no longer appear in spec.tls and fall back to plain HTTP or the controller default certificate.`,
+          evidence: some(
+            ...(tlsRemoved
+              ? [cite('before', b, ['spec', 'tls'], 'present before, absent after')]
+              : asArray<any>(b.obj.spec?.tls).flatMap((t, ti) =>
+                  asArray<string>(t?.hosts).some((h) => dropped.includes(String(h))) ? [cite('before', b, ['spec', 'tls', ti], 'before: host was served over TLS')] : [])),
+            ...dropped.map((h) => cite('after', a, ['spec', 'rules', stillRouted(h), 'host'], 'after: host still routed, no longer in tls')),
+          ),
+          remediation: 'Keep the host in spec.tls with its secretName, or terminate TLS upstream of the Ingress.',
+        });
+      }
     }
 
     // ---- ConfigMap / Secret content change: who picks it up ----
@@ -347,6 +408,16 @@ export function reviewKubernetes(beforeText: string, afterText: string): Review 
             detail: `Pods share the node's ${f === 'hostNetwork' ? 'network stack (they can bind node ports and reach node-local services)' : f === 'hostPID' ? 'process namespace (they can see and signal host processes)' : 'IPC namespace'}.`,
             evidence: some(cite('after', a, [...sp, f])),
           });
+      if (bSpec.automountServiceAccountToken === false && aSpec.automountServiceAccountToken !== false)
+        sink.add({
+          ruleId: 'K8S-AUTOMOUNT-TOKEN', category: 'exposure', severity: 'medium', resource: key, title: `${a.kind} ${a.name} automounts the service account token again`,
+          detail: `automountServiceAccountToken was false${aSpec.automountServiceAccountToken === true ? ' and is now true' : ' and is no longer set (the default is true)'}. Every pod of this workload gets the service account token mounted, so any process in it can call the API with the account's permissions.`,
+          evidence: some(
+            cite('before', b!, [...sp, 'automountServiceAccountToken'], aSpec.automountServiceAccountToken === true ? 'before' : 'before: false, absent after (defaults to true)'),
+            aSpec.automountServiceAccountToken === true ? cite('after', a, [...sp, 'automountServiceAccountToken'], 'after') : null,
+          ),
+          remediation: 'Keep automountServiceAccountToken: false and mount a projected, short-lived token only where the workload needs API access.',
+        });
       const oldHostPaths = new Set(asArray<any>(bSpec.volumes).map((v) => v?.hostPath?.path).filter(Boolean));
       asArray<any>(aSpec.volumes).forEach((v, vi) => {
         const hp = v?.hostPath?.path;
