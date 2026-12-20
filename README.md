@@ -81,8 +81,8 @@ Values Terraform marks sensitive and Kubernetes Secret data are never echoed.
 | Category | Terraform plan | Kubernetes diff |
 |---|---|---|
 | Irreversible | delete or replace of stateful types (databases, buckets, volumes, keys, DNS zones, clusters; AWS, GCP, Azure), with the attribute that forces the replacement; deletion protection, backups, final snapshot, versioning switched off; `force_destroy` switched on | removed Namespace (and what lives in it), CRD, PVC or PV (and who still mounts it), StatefulSet |
-| IAM widening | policy documents compared statement by statement against the previous version: new wildcard actions, `Resource: *`, public principals, dropped conditions, removed Deny; admin managed policies; broad GCP and Azure roles | new Role/ClusterRole rules (wildcards, secrets, escalate/bind/impersonate); bindings to cluster-admin or to anonymous subjects |
-| Exposure | new ingress from `0.0.0.0/0` or `::/0` (ranked by port), databases made public, S3 public access block removed, public ACLs, `allUsers` | privileged containers, dangerous capabilities, host namespaces, hostPath mounts, Services switched to LoadBalancer or NodePort, removed NetworkPolicy, source ranges dropped |
+| IAM widening | policy documents compared statement by statement against the previous version: new wildcard actions, `Resource: *`, public principals, dropped conditions, removed Deny; admin managed policies; broad GCP and Azure roles; KMS key policies; Lambda permissions with a wildcard principal and no source restriction | new Role/ClusterRole rules (wildcards, secrets, escalate/bind/impersonate); bindings to cluster-admin or to anonymous subjects |
+| Exposure | new ingress from `0.0.0.0/0` or `::/0` (ranked by port), databases made public, EKS API endpoint opened to `0.0.0.0/0`, S3 public access block removed, public ACLs, `allUsers`, CloudTrail logging or multi-region coverage and GuardDuty detectors switched off | privileged containers, dangerous capabilities, host namespaces, hostPath mounts, Services switched to LoadBalancer or NodePort, removed NetworkPolicy, source ranges dropped |
 | Blast radius | dependents of anything destroyed or replaced, from the plan's own reference graph (follows module inputs and outputs) | workloads that consume a changed or removed ConfigMap, Secret, PVC |
 | Cost | monthly delta for common compute, database, cache, NAT, load balancer and disk types | delta from replicas x resource requests, LoadBalancers, volumes |
 | Availability | delete-then-create replacements, deletions | immutable field edits, scale to zero or to one, removed probes and limits, `Recreate` strategy, mutable image tags |
@@ -119,7 +119,7 @@ Exit codes: `0` ok, `1` `--fail-on` threshold reached, `2` bad input or usage, `
 ## Tests
 
 ```bash
-npm test          # 72 unit and CLI tests (vitest)
+npm test          # 90 unit and CLI tests (vitest)
 npm run e2e       # 9 browser tests (Playwright; PW_CHANNEL=msedge uses an installed browser)
 bash nexus/test_run_tasks.sh   # Linux/WSL: 19 checks on the unattended agent runner, with a fake agent
 ```

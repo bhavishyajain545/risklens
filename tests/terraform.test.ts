@@ -180,6 +180,106 @@ describe('network exposure', () => {
   });
 });
 
+describe('EKS public endpoint', () => {
+  const change = (before: any, after: any, actions = ['update']) => ({
+    type: 'aws_eks_cluster', name: 'main', actions,
+    ...(before ? { before: { vpc_config: [before] } } : {}),
+    after: { vpc_config: [after] },
+  });
+  it('flags a new public API endpoint open to 0.0.0.0/0 and cites the block', () => {
+    const p = plan([change({ endpoint_public_access: false, public_access_cidrs: [] }, { endpoint_public_access: true, public_access_cidrs: ['0.0.0.0/0'] })]);
+    const r = reviewTerraformPlan(p);
+    expect(rules(p)).toEqual(['TF-EKS-PUBLIC-ENDPOINT:critical']);
+    expect(r.findings[0].evidence.some((e) => e.pointer.endsWith('/after/vpc_config/0/public_access_cidrs/0'))).toBe(true);
+    expect(verifyEvidence(r, { plan: JSON.stringify(p) })).toEqual([]);
+  });
+  it('flags a newly created public cluster', () => {
+    const p = plan([change(null, { endpoint_public_access: true, public_access_cidrs: ['0.0.0.0/0'] }, ['create'])]);
+    const got = rules(p);
+    expect(got).toContain('TF-EKS-PUBLIC-ENDPOINT:critical');
+    expect(got.filter((x) => x.startsWith('TF-EKS'))).toEqual(['TF-EKS-PUBLIC-ENDPOINT:critical']);
+    expect(verifyEvidence(reviewTerraformPlan(p), { plan: JSON.stringify(p) })).toEqual([]);
+  });
+  it('does not report an endpoint that was already public, restricted CIDRs, or a private endpoint', () => {
+    const open = { endpoint_public_access: true, public_access_cidrs: ['0.0.0.0/0'] };
+    expect(rules(plan([change({ ...open, tags: { a: '1' } }, { ...open, tags: { a: '2' } })]))).toEqual([]);
+    expect(rules(plan([change({ endpoint_public_access: false, public_access_cidrs: [] }, { endpoint_public_access: true, public_access_cidrs: ['203.0.113.0/24'] })]))).toEqual([]);
+    expect(rules(plan([change({ endpoint_public_access: false, public_access_cidrs: [] }, { endpoint_public_access: false, public_access_cidrs: ['0.0.0.0/0'] })]))).toEqual([]);
+  });
+});
+
+describe('Lambda permissions', () => {
+  it('flags a wildcard principal with no source restriction', () => {
+    const p = plan([{ type: 'aws_lambda_permission', actions: ['create'], after: { principal: '*', action: 'lambda:InvokeFunction', function_name: 'fn' } }]);
+    expect(rules(p)).toEqual(['TF-LAMBDA-PUBLIC:high']);
+    expect(verifyEvidence(reviewTerraformPlan(p), { plan: JSON.stringify(p) })).toEqual([]);
+  });
+  it('flags an existing wildcard permission when its source restriction is dropped', () => {
+    const p = plan([{ type: 'aws_lambda_permission', actions: ['update'], before: { principal: '*', source_arn: 'arn:aws:s3:::b' }, after: { principal: '*', action: 'lambda:InvokeFunction' } }]);
+    const r = reviewTerraformPlan(p);
+    expect(rules(p)).toEqual(['TF-LAMBDA-PUBLIC:high']);
+    expect(r.findings[0].evidence.some((e) => e.pointer.endsWith('/before/source_arn'))).toBe(true);
+    expect(verifyEvidence(r, { plan: JSON.stringify(p) })).toEqual([]);
+  });
+  it('does not flag scoped or already-open permissions', () => {
+    expect(rules(plan([{ type: 'aws_lambda_permission', actions: ['create'], after: { principal: '*', source_arn: 'arn:aws:s3:::b' } }]))).toEqual([]);
+    expect(rules(plan([{ type: 'aws_lambda_permission', actions: ['create'], after: { principal: '*', source_account: '123456789012' } }]))).toEqual([]);
+    expect(rules(plan([{ type: 'aws_lambda_permission', actions: ['create'], after: { principal: 's3.amazonaws.com' } }]))).toEqual([]);
+    expect(rules(plan([{ type: 'aws_lambda_permission', actions: ['update'], before: { principal: '*', x: 1 }, after: { principal: '*', x: 2 } }]))).toEqual([]);
+  });
+  it('does not guess when the source restriction is unknown until apply', () => {
+    const r = reviewTerraformPlan(plan([{ type: 'aws_lambda_permission', actions: ['create'], after: { principal: '*' }, after_unknown: { source_arn: true } }]));
+    expect(r.findings).toEqual([]);
+    expect(r.notes.join(' ')).toMatch(/not known until apply/);
+  });
+});
+
+describe('KMS key policy', () => {
+  it('flags a newly created key with a wide policy', () => {
+    const p = plan([{ type: 'aws_kms_key', actions: ['create'], after: { policy: policy({ Effect: 'Allow', Action: 'kms:*', Resource: '*', Principal: '*' }) } }]);
+    expect(rules(p)).toEqual(['TF-KMS-WIDENED:critical']);
+    expect(verifyEvidence(reviewTerraformPlan(p), { plan: JSON.stringify(p) })).toEqual([]);
+  });
+  it('reports only grants that the previous key policy did not allow', () => {
+    const narrow = policy({ Effect: 'Allow', Action: 'kms:Decrypt', Resource: '*', Principal: { AWS: 'arn:aws:iam::1:root' } });
+    const wide = policy(
+      { Effect: 'Allow', Action: 'kms:Decrypt', Resource: '*', Principal: { AWS: 'arn:aws:iam::1:root' } },
+      { Effect: 'Allow', Action: 'kms:PutKeyPolicy', Resource: '*', Principal: { AWS: 'arn:aws:iam::2:root' } },
+    );
+    const p = plan([{ type: 'aws_kms_key', actions: ['update'], before: { policy: narrow }, after: { policy: wide } }]);
+    const r = reviewTerraformPlan(p);
+    expect(rules(p)).toEqual(['TF-KMS-WIDENED:medium']);
+    expect(r.findings[0].detail).toMatch(/kms:PutKeyPolicy/);
+    expect(r.findings[0].detail).not.toMatch(/kms:Decrypt/);
+    expect(verifyEvidence(r, { plan: JSON.stringify(p) })).toEqual([]);
+  });
+  it('does not flag an unchanged or narrowed key policy', () => {
+    const wide = policy({ Effect: 'Allow', Action: 'kms:Decrypt', Resource: '*', Principal: '*' });
+    const narrow = policy({ Effect: 'Allow', Action: 'kms:Decrypt', Resource: 'arn:aws:kms:us-east-1:1:key/k', Principal: { AWS: 'arn:aws:iam::1:root' } });
+    expect(rules(plan([{ type: 'aws_kms_key', actions: ['update'], before: { policy: wide }, after: { policy: wide } }]))).toEqual([]);
+    expect(rules(plan([{ type: 'aws_kms_key', actions: ['update'], before: { policy: wide }, after: { policy: narrow } }]))).toEqual([]);
+  });
+});
+
+describe('logging and threat detection switched off', () => {
+  it('flags CloudTrail logging and multi-region coverage switched off', () => {
+    const p = plan([{ type: 'aws_cloudtrail', actions: ['update'], before: { enable_logging: true, is_multi_region_trail: true }, after: { enable_logging: false, is_multi_region_trail: false } }]);
+    expect(rules(p)).toEqual(['TF-DETECTION-OFF:high', 'TF-DETECTION-OFF:medium']);
+    expect(verifyEvidence(reviewTerraformPlan(p), { plan: JSON.stringify(p) })).toEqual([]);
+  });
+  it('flags GuardDuty switched off', () => {
+    const p = plan([{ type: 'aws_guardduty_detector', actions: ['update'], before: { enable: true }, after: { enable: false } }]);
+    expect(rules(p)).toEqual(['TF-DETECTION-OFF:high']);
+    expect(verifyEvidence(reviewTerraformPlan(p), { plan: JSON.stringify(p) })).toEqual([]);
+  });
+  it('does not flag detection that was already off, is switched on, or is newly created off', () => {
+    expect(rules(plan([{ type: 'aws_cloudtrail', actions: ['update'], before: { enable_logging: false, is_multi_region_trail: false }, after: { enable_logging: false, is_multi_region_trail: false } }]))).toEqual([]);
+    expect(rules(plan([{ type: 'aws_cloudtrail', actions: ['update'], before: { enable_logging: false, is_multi_region_trail: false }, after: { enable_logging: true, is_multi_region_trail: true } }]))).toEqual([]);
+    expect(rules(plan([{ type: 'aws_guardduty_detector', actions: ['update'], before: { enable: false }, after: { enable: true } }]))).toEqual([]);
+    expect(rules(plan([{ type: 'aws_guardduty_detector', actions: ['create'], after: { enable: false } }]))).toEqual([]);
+  });
+});
+
 describe('dependency graph', () => {
   const configuration = { root_module: {
     resources: [{ address: 'aws_vpc.main', expressions: {} }, { address: 'aws_route53_record.www', expressions: { records: { references: ['module.net.lb_dns', 'module.net'] } } }],

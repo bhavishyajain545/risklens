@@ -1,0 +1,48 @@
+{
+  "task": 2,
+  "title": "More Terraform rules",
+  "routedThroughNexus": true,
+  "requestedModel": "nexus-auto",
+  "started": "2026-12-20T02:16:27Z",
+  "finished": "2026-12-20T02:18:45Z",
+  "agent": {
+    "sessionId": "ses_d6ec38a61ffevA4if7rugBY2RR",
+    "events": 80,
+    "errors": [],
+    "models": [
+      "auto"
+    ],
+    "providers": [
+      "nexus-fireworks"
+    ],
+    "steps": 22,
+    "tokens": {
+      "input": 77703,
+      "output": 7748,
+      "reasoning": 12175,
+      "cacheRead": 836047,
+      "cacheWrite": 0
+    },
+    "costUsd": 0,
+    "tools": {
+      "read": 7,
+      "bash": 8,
+      "edit": 12
+    },
+    "firstTs": 1797732991433,
+    "lastTs": 1797733125426,
+    "export": {
+      "assistantMessages": 22,
+      "providers": [
+        "nexus-fireworks"
+      ],
+      "models": [
+        "auto"
+      ]
+    }
+  },
+  "tests": {
+    "tests": "90 passed (90)",
+    "files": "4 passed (4)"
+  }
+}

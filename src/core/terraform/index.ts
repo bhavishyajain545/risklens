@@ -129,9 +129,13 @@ export function reviewTerraformPlan(plan: any): Review {
     ruleDestroy(ctx, sink, pair);
     ruleGuards(ctx, sink, pair);
     ruleIamPolicies(ctx, sink, notes);
+    ruleKmsKey(ctx, sink, notes);
     ruleIamAttachments(ctx, sink);
+    ruleLambdaPermission(ctx, sink, pair, notes);
     ruleNetwork(ctx, sink);
     rulePublicStorage(ctx, sink, pair);
+    ruleEksEndpoint(ctx, sink, pair);
+    ruleDetection(ctx, sink, pair);
 
     // Blast radius: what hangs off a resource that is being destroyed or recreated.
     if (action === 'replace' || action === 'delete') {
@@ -321,6 +325,7 @@ function policyAttrs(obj: any): (string | number)[][] {
 }
 
 function ruleIamPolicies(c: Ctx, sink: FindingSink, notes: string[]): void {
+  if (c.type === 'aws_kms_key') return; // key policies are reported by the KMS-specific rule
   if (c.action === 'delete' || !c.after) return;
   for (const [k, unknown] of Object.entries(c.change.after_unknown ?? {})) {
     if (unknown === true && /polic/i.test(k)) notes.push(`${c.address}: \`${k}\` is not known until apply, so the policy it sets could not be reviewed.`);
@@ -348,6 +353,33 @@ function ruleIamPolicies(c: Ctx, sink: FindingSink, notes: string[]): void {
       remediation: 'Scope actions and resources to what the workload needs; prefer explicit ARNs and conditions over wildcards.',
     });
   }
+}
+
+function ruleKmsKey(c: Ctx, sink: FindingSink, notes: string[]): void {
+  if (c.type !== 'aws_kms_key' || c.action === 'delete' || !c.after) return;
+  if (c.change.after_unknown?.policy === true) {
+    notes.push(`${c.address}: \`policy\` is not known until apply, so the key policy could not be reviewed.`);
+    return;
+  }
+  const afterJson = c.after.policy;
+  if (!looksLikePolicy(afterJson)) return;
+  const beforeJson = looksLikePolicy(c.before?.policy) ? c.before.policy : null;
+  if (beforeJson === afterJson) return;
+  const w = policyWidening(beforeJson, afterJson);
+  if (!w || w === 'unparseable') return;
+  const lines = w.grants.slice(0, 6).map(
+    (g) => `Allow ${g.action}${g.resource !== '-' ? ` on ${g.resource}` : ''}${g.principal !== '-' ? ` to ${g.principal}` : ''}${g.conditional ? ' (with condition)' : ''} [Statement ${g.statement}]`,
+  );
+  sink.add({
+    ruleId: 'TF-KMS-WIDENED', category: 'iam', severity: w.severity, resource: c.address,
+    title: `KMS key policy widened: ${w.headline}`,
+    detail:
+      `\`policy\` ${c.before ? 'gains' : 'is created with'} ${w.grants.length} grant(s) the previous key policy did not allow` +
+      (lines.length ? `: ${lines.join('; ')}${w.grants.length > 6 ? `; and ${w.grants.length - 6} more` : ''}.` : '.') +
+      (w.removedDenies ? ` ${w.removedDenies} explicit Deny statement(s) were removed.` : ''),
+    evidence: [c.cite('before', ['policy'], 'key policy before'), c.cite('after', ['policy'], 'key policy after')].filter((e): e is Evidence => !!e),
+    remediation: 'Restrict the key policy to the principals and actions that need to use or administer the key; prefer explicit ARNs and conditions.',
+  });
 }
 
 function ruleIamAttachments(c: Ctx, sink: FindingSink): void {
@@ -451,6 +483,90 @@ function ruleNetwork(c: Ctx, sink: FindingSink): void {
       remediation: severity === 'low' ? undefined : 'Restrict the source to known ranges, a VPN or a bastion security group.',
     });
   }
+}
+
+function ruleLambdaPermission(c: Ctx, sink: FindingSink, pair: Pair, notes: string[]): void {
+  if (c.type !== 'aws_lambda_permission' || c.action === 'delete' || !c.after) return;
+  const a = c.after, b = c.before ?? {}, unknown = c.change.after_unknown ?? {};
+  if (a.principal !== '*' || a.source_arn != null || a.source_account != null) return;
+  if (unknown.source_arn === true || unknown.source_account === true) {
+    notes.push(`${c.address}: \`source_arn\`/\`source_account\` is not known until apply, so the wildcard principal could not be fully reviewed.`);
+    return;
+  }
+  if (b.principal === '*' && b.source_arn == null && b.source_account == null) return; // already this open before
+  const evidence = (c.action === 'create' ? [c.cite('after', ['principal'])] : pair(['principal'])).concat(
+    c.cite('after', ['action'], 'granted action'),
+    c.cite('before', ['source_arn'], 'restriction dropped'),
+    c.cite('before', ['source_account'], 'restriction dropped'),
+  );
+  sink.add({
+    ruleId: 'TF-LAMBDA-PUBLIC', category: 'iam', severity: 'high', resource: c.address,
+    title: 'Lambda permission granted to every AWS principal',
+    detail:
+      '`principal` is "*" with no `source_arn` or `source_account` to restrict the caller, so any AWS account can perform the granted action on this function. ' +
+      (c.before ? 'The previous version of this resource was not this open.' : 'The permission is newly created.'),
+    evidence: evidence.filter((e): e is Evidence => !!e),
+    remediation: 'Set `principal` to the service or account that needs access and pin it with `source_arn` or `source_account`.',
+  });
+}
+
+function vpcConfigOf(v: any): { cfg: Record<string, any>; path: (string | number)[] } | null {
+  if (!isObj(v)) return null;
+  if (Array.isArray(v.vpc_config)) {
+    const cfg = v.vpc_config[0];
+    return isObj(cfg) ? { cfg, path: ['vpc_config', 0] } : null;
+  }
+  return isObj(v.vpc_config) ? { cfg: v.vpc_config, path: ['vpc_config'] } : null;
+}
+
+function ruleEksEndpoint(c: Ctx, sink: FindingSink, pair: Pair): void {
+  if (c.type !== 'aws_eks_cluster' || c.action === 'delete' || !c.after) return;
+  const a = vpcConfigOf(c.after);
+  if (!a) return;
+  const open = (v: ReturnType<typeof vpcConfigOf>) => !!v && v.cfg.endpoint_public_access === true && asArray<string>(v.cfg.public_access_cidrs).includes('0.0.0.0/0');
+  if (!open(a) || open(vpcConfigOf(c.before))) return; // already open before the change
+  const idx = asArray<string>(a.cfg.public_access_cidrs).indexOf('0.0.0.0/0');
+  const evidence = [
+    ...(c.action === 'create' ? [c.cite('after', [...a.path, 'endpoint_public_access'])] : pair([...a.path, 'endpoint_public_access'])),
+    c.cite('after', [...a.path, 'public_access_cidrs', idx], '0.0.0.0/0 lets any address reach the API endpoint'),
+  ];
+  sink.add({
+    ruleId: 'TF-EKS-PUBLIC-ENDPOINT', category: 'exposure', severity: 'critical', resource: c.address,
+    title: 'EKS Kubernetes API endpoint opened to the internet (0.0.0.0/0)',
+    detail:
+      `\`vpc_config.endpoint_public_access\` is true and \`public_access_cidrs\` includes 0.0.0.0/0, so the cluster's API server accepts connections from any address. ` +
+      (c.before ? 'The previous version of this resource was not this open.' : 'The cluster is newly created.'),
+    evidence: evidence.filter((e): e is Evidence => !!e),
+    remediation: 'Restrict `public_access_cidrs` to known ranges, or keep the endpoint private and reach it over the VPC or a bastion.',
+  });
+}
+
+function ruleDetection(c: Ctx, sink: FindingSink, pair: Pair): void {
+  if (c.action !== 'update' && c.action !== 'replace') return;
+  const b = c.before ?? {}, a = c.after ?? {};
+  const off = (k: string) => b[k] === true && a[k] === false;
+  if (c.type === 'aws_cloudtrail') {
+    if (off('enable_logging'))
+      sink.add({
+        ruleId: 'TF-DETECTION-OFF', category: 'exposure', severity: 'high', resource: c.address, title: 'CloudTrail logging switched off',
+        detail: 'enable_logging goes from true to false: this trail stops recording API activity, so changes in this account (including this one) are no longer audited.',
+        evidence: pair(['enable_logging']),
+        remediation: 'Keep logging on; use event selectors to reduce volume instead of disabling the trail.',
+      });
+    if (off('is_multi_region_trail'))
+      sink.add({
+        ruleId: 'TF-DETECTION-OFF', category: 'exposure', severity: 'medium', resource: c.address, title: 'CloudTrail trail narrowed to one region',
+        detail: 'is_multi_region_trail goes from true to false: activity in every other region stops being recorded by this trail.',
+        evidence: pair(['is_multi_region_trail']),
+      });
+  }
+  if (c.type === 'aws_guardduty_detector' && off('enable'))
+    sink.add({
+      ruleId: 'TF-DETECTION-OFF', category: 'exposure', severity: 'high', resource: c.address, title: 'GuardDuty threat detection switched off',
+      detail: 'enable goes from true to false: continuous monitoring for this region stops and findings are no longer produced.',
+      evidence: pair(['enable']),
+      remediation: 'Keep the detector enabled; tune the finding types instead of disabling it.',
+    });
 }
 
 function rulePublicStorage(c: Ctx, sink: FindingSink, pair: Pair): void {
