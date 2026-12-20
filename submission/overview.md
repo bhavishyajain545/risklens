@@ -12,7 +12,7 @@ Submit from the participant dashboard by Sunday 20 December 2026, 8:59 PM PST (M
 
 **Repository:** https://github.com/bhavishyajain545/risklens
 **Live demo:** https://bhavishyajain545.github.io/risklens/
-**Demo video:** TODO (own-voice recording: read demo/voice-script.md, run demo/make_video.py, add the Nexus segment)
+**Demo video:** recorded live in the buildathon's own recorder on the submission form (3:14, narrated by the builder, camera on). The form takes no upload or link. The screen part is produced by `demo/make_video.py`.
 
 ## Project overview
 
